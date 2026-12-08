@@ -1,0 +1,76 @@
+package com.returna.oraclepossim.controller;
+
+import com.returna.oraclepossim.dto.CreateReturnRequest;
+import com.returna.oraclepossim.dto.ReturnResponse;
+import com.returna.oraclepossim.dto.SelectTenderRequest;
+import com.returna.oraclepossim.service.ReturnService;
+import com.returna.oraclepossim.service.TenderService;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1/returns")
+public class ReturnController {
+
+    private final ReturnService returnService;
+    private final TenderService tenderService;
+
+    public ReturnController(ReturnService returnService, TenderService tenderService) {
+        this.returnService = returnService;
+        this.tenderService = tenderService;
+    }
+
+    @PostMapping
+    public ResponseEntity<ReturnResponse> create(@RequestBody CreateReturnRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(returnService.create(request));
+    }
+
+    @GetMapping
+    public ResponseEntity<Void> list(@RequestParam(name = "status", required = false) String status) {
+        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    }
+
+    @GetMapping("/{returnId}")
+    public ReturnResponse get(@PathVariable Long returnId) {
+        return returnService.get(returnId);
+    }
+
+    @PatchMapping("/{returnId}")
+    public ResponseEntity<Void> update(@PathVariable Long returnId) {
+        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    }
+
+    @PostMapping("/{returnId}/cancel")
+    public ResponseEntity<Void> cancel(@PathVariable Long returnId) {
+        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    }
+
+    @PutMapping("/{returnId}/tender")
+    public ReturnResponse tender(@PathVariable Long returnId, @RequestBody SelectTenderRequest request) {
+        return tenderService.selectTender(returnId, request);
+    }
+
+    @PostMapping("/{returnId}/complete")
+    public ReturnResponse complete(@PathVariable Long returnId) {
+        return tenderService.complete(returnId);
+    }
+
+    @PostMapping("/{returnId}/manager-decisions")
+    public ResponseEntity<Void> managerDecision(@PathVariable Long returnId) {
+        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    }
+
+    @PostMapping("/evaluate")
+    public ResponseEntity<Void> evaluate() {
+        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    }
+}
