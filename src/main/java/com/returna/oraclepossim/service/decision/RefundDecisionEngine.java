@@ -21,13 +21,24 @@ public final class RefundDecisionEngine {
     }
 
     public static Verdict decide(Facts facts) {
+        return decide(facts, false);
+    }
+
+    /**
+     * {@code blindReturn} forces manager review unless the route denies the refund.
+     * Receipt returns pass false and keep the previous precedence.
+     */
+    public static Verdict decide(Facts facts, boolean blindReturn) {
         if (facts == null || facts.route() == null || facts.mode() == null) {
             throw new IllegalArgumentException("route decision and behaviour mode are required");
         }
-        List<String> reasons = new ArrayList<>(3);
+        List<String> reasons = new ArrayList<>(4);
         reasons.add(routeReason(facts.route()));
         reasons.add(facts.exposureExceeded() ? DecisionReasons.STOP_LOSS : DecisionReasons.EXPOSURE_WITHIN_LIMIT);
         reasons.add(behaviourReason(facts));
+        if (blindReturn) {
+            reasons.add(DecisionReasons.BLIND_RETURN_REVIEW);
+        }
 
         if (facts.route() == AuthorizationDecision.DENY) {
             return new Verdict(AuthorizationDecision.DENY, DecisionReasons.ROUTE_DENY, reasons, false, null);
@@ -37,14 +48,16 @@ public final class RefundDecisionEngine {
         boolean behaviourHold = facts.mode() == BehaviourEnforcementMode.ENFORCE
                 && (highPriority || MANAGER_APPROVAL_RECOMMENDED.equals(facts.behaviourRecommendation()));
         boolean routeHold = facts.route() == AuthorizationDecision.MANAGER_REVIEW;
-        if (routeHold || facts.exposureExceeded() || behaviourHold) {
+        if (routeHold || facts.exposureExceeded() || behaviourHold || blindReturn) {
             String governing = routeHold
                     ? DecisionReasons.ROUTE_MANAGER_REVIEW
                     : facts.exposureExceeded()
                     ? DecisionReasons.STOP_LOSS
-                    : highPriority
+                    : behaviourHold
+                    ? highPriority
                     ? DecisionReasons.BEHAVIOUR_HIGH_PRIORITY_REVIEW
-                    : DecisionReasons.BEHAVIOUR_MANAGER_APPROVAL_RECOMMENDED;
+                    : DecisionReasons.BEHAVIOUR_MANAGER_APPROVAL_RECOMMENDED
+                    : DecisionReasons.BLIND_RETURN_REVIEW;
             String priority = highPriority ? DecisionReasons.PRIORITY_HIGH : DecisionReasons.PRIORITY_STANDARD;
             return new Verdict(AuthorizationDecision.MANAGER_REVIEW, governing, reasons, true, priority);
         }

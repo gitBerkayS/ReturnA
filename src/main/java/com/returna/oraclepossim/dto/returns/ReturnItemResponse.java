@@ -11,6 +11,7 @@ public record ReturnItemResponse(
         BigDecimal actualUnitPrice,
         BigDecimal lineRefundAmount,
         String reasonCode,
-        String condition
+        String condition,
+        String priceSource
 ) {
 }

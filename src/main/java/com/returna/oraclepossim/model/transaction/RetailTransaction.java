@@ -70,12 +70,18 @@ public class RetailTransaction {
     @JoinColumn(name = "employee_id", nullable = false)
     private Employee employee;
 
-    /** Purchaser copied from the sale. Exposure, behaviour, and history keep using this association. */
+    /**
+     * On a receipt return, the purchaser copied from the sale. On a blind return, the identified
+     * customer. Exposure, behaviour, and history use this association. It is not a synthetic sale.
+     */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "customer_id")
     private Customer customer;
 
-    /** Cashier-identified returning customer. Not an exposure or scoring subject. */
+    /**
+     * Cashier-identified returning customer. On a receipt return this is not the exposure subject.
+     * On a blind return it is the same customer as {@code customer}.
+     */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "returning_customer_id")
     private Customer returningCustomer;
@@ -83,6 +89,16 @@ public class RetailTransaction {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "original_transaction_id")
     private RetailTransaction originalTransaction;
+
+    /** Null on a row written before this column existed. That row is a receipt return. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "return_basis", length = 16)
+    private ReturnBasis returnBasis;
+
+    /** Null on an older row. A receipt return is verified. A blind return is unavailable. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "purchase_verification", length = 16)
+    private PurchaseVerification purchaseVerification;
 
     @OneToMany(mappedBy = "transaction", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<RetailTransactionLine> lines = new ArrayList<>();
@@ -216,6 +232,31 @@ public class RetailTransaction {
 
     public void setOriginalTransaction(RetailTransaction originalTransaction) {
         this.originalTransaction = originalTransaction;
+    }
+
+    public ReturnBasis getReturnBasis() {
+        return returnBasis == null ? ReturnBasis.RECEIPT : returnBasis;
+    }
+
+    public void setReturnBasis(ReturnBasis returnBasis) {
+        this.returnBasis = returnBasis;
+    }
+
+    public PurchaseVerification getPurchaseVerification() {
+        if (purchaseVerification != null) {
+            return purchaseVerification;
+        }
+        return getReturnBasis() == ReturnBasis.BLIND
+                ? PurchaseVerification.UNAVAILABLE
+                : PurchaseVerification.VERIFIED;
+    }
+
+    public void setPurchaseVerification(PurchaseVerification purchaseVerification) {
+        this.purchaseVerification = purchaseVerification;
+    }
+
+    public boolean isBlind() {
+        return getReturnBasis() == ReturnBasis.BLIND;
     }
 
     public List<RetailTransactionLine> getLines() {

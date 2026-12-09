@@ -16,19 +16,26 @@ import com.returna.oraclepossim.model.activity.ActivityEventType;
 import com.returna.oraclepossim.model.activity.ActivityOutcome;
 import com.returna.oraclepossim.model.exposure.ExposureReservation;
 import com.returna.oraclepossim.model.exposure.ReservationState;
+import com.returna.oraclepossim.model.catalog.Product;
 import com.returna.oraclepossim.model.identity.Customer;
 import com.returna.oraclepossim.model.identity.Employee;
 import com.returna.oraclepossim.model.identity.EmployeeRole;
 import com.returna.oraclepossim.model.transaction.ItemCondition;
+import com.returna.oraclepossim.model.transaction.PriceSource;
+import com.returna.oraclepossim.model.transaction.PurchaseVerification;
 import com.returna.oraclepossim.model.transaction.RetailTransaction;
 import com.returna.oraclepossim.model.transaction.RetailTransactionLine;
+import com.returna.oraclepossim.model.transaction.ReturnBasis;
 import com.returna.oraclepossim.model.transaction.ReturnReason;
+import com.returna.oraclepossim.model.transaction.TenderType;
 import com.returna.oraclepossim.model.transaction.TransactionStatus;
 import com.returna.oraclepossim.model.transaction.TransactionType;
+import com.returna.oraclepossim.repository.catalog.ProductRepository;
 import com.returna.oraclepossim.repository.exposure.ExposureReservationRepository;
 import com.returna.oraclepossim.repository.identity.CustomerRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionLineRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
+import com.returna.oraclepossim.service.exposure.ExposureClock;
 import com.returna.oraclepossim.service.activity.ActivityEventDraft;
 import com.returna.oraclepossim.service.activity.ActivityEventRecorder;
 import com.returna.oraclepossim.service.activity.ActivityEvidence;
@@ -43,6 +50,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,12 +72,16 @@ public class ReturnService {
     private final RestrictionGuard restrictions;
     private final CustomerRepository customers;
     private final ExposureReservationRepository reservations;
+    private final ProductRepository products;
+    private final BlindReturnPolicy blindPolicy;
+    private final ExposureClock clock;
 
     public ReturnService(RetailTransactionRepository transactions, RetailTransactionLineRepository lines,
                          ReturnableQuantity quantities, CurrentEmployee currentEmployee,
                          ReturnMapper mapper, ActivityEventRecorder events, EntityManager entityManager,
                          FinancialLockOrder locks, RestrictionPolicy restrictionPolicy, RestrictionGuard restrictions,
-                         CustomerRepository customers, ExposureReservationRepository reservations) {
+                         CustomerRepository customers, ExposureReservationRepository reservations,
+                         ProductRepository products, BlindReturnPolicy blindPolicy, ExposureClock clock) {
         this.transactions = transactions;
         this.lines = lines;
         this.quantities = quantities;
@@ -81,12 +94,25 @@ public class ReturnService {
         this.restrictions = restrictions;
         this.customers = customers;
         this.reservations = reservations;
+        this.products = products;
+        this.blindPolicy = blindPolicy;
+        this.clock = clock;
     }
 
     @Transactional
     public ReturnResponse create(CreateReturnRequest request) {
+        if (request != null && basis(request.returnBasis()) == ReturnBasis.BLIND) {
+            return createBlind(request);
+        }
+        return createReceipt(request);
+    }
+
+    private ReturnResponse createReceipt(CreateReturnRequest request) {
         if (request == null || request.originalTransactionId() == null) {
             throw new RequestValidationException("Original transaction id is required");
+        }
+        if (request.customerId() != null || !blank(request.storeId()) || !blank(request.registerId())) {
+            throw new RequestValidationException("A receipt return is opened from the original sale");
         }
         RetailTransaction sale = transactions.findById(request.originalTransactionId())
                 .orElseThrow(() -> new TransactionNotFoundException(request.originalTransactionId()));
@@ -111,7 +137,49 @@ public class ReturnService {
                 employee);
         returnTx.setOriginalTransaction(sale);
         returnTx.setCustomer(sale.getCustomer());
+        returnTx.setReturnBasis(ReturnBasis.RECEIPT);
+        returnTx.setPurchaseVerification(PurchaseVerification.VERIFIED);
+        return open(employee, returnTx);
+    }
+
+    private ReturnResponse createBlind(CreateReturnRequest request) {
+        if (request.originalTransactionId() != null) {
+            throw new RequestValidationException("A blind return cannot be linked to an original sale");
+        }
+        if (request.customerId() == null) {
+            throw new RequestValidationException("An existing customer is required for a blind return");
+        }
+        String storeId = requireLocation(request.storeId(), "Store id");
+        String registerId = requireLocation(request.registerId(), "Register id");
+        Customer customer = customers.findById(request.customerId())
+                .orElseThrow(() -> new CustomerNotFoundException(request.customerId()));
+        Employee employee = currentEmployee.require();
+        if (restrictionPolicy.enabled()) {
+            locks.lockSubjects(customer.getId(), employee.getId());
+            restrictions.assertClear(customer, employee);
+        }
+        RetailTransaction returnTx = new RetailTransaction(
+                TransactionType.RETURN,
+                TransactionStatus.IN_PROGRESS,
+                storeId,
+                registerId,
+                LocalDate.ofInstant(clock.instant(), clock.zone()),
+                employee);
+        returnTx.setCustomer(customer);
+        returnTx.setReturningCustomer(customer);
+        returnTx.setReturnBasis(ReturnBasis.BLIND);
+        returnTx.setPurchaseVerification(PurchaseVerification.UNAVAILABLE);
+        return open(employee, returnTx);
+    }
+
+    private ReturnResponse open(Employee employee, RetailTransaction returnTx) {
         RetailTransaction saved = transactions.save(returnTx);
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("returnBasis", saved.getReturnBasis().name());
+        evidence.put("purchaseVerification", saved.getPurchaseVerification().name());
+        if (saved.isBlind() && saved.getCustomer() != null) {
+            evidence.put("customerId", saved.getCustomer().getId());
+        }
         events.append(new ActivityEventDraft(
                 ActivityEventType.RETURN_OPENED,
                 employee,
@@ -120,7 +188,7 @@ public class ReturnService {
                 ActivityOutcome.COMMITTED,
                 null,
                 "return:" + saved.getId() + ":opened",
-                null));
+                ActivityEvidence.json(evidence)));
         return mapper.toResponse(saved);
     }
 
@@ -145,6 +213,9 @@ public class ReturnService {
         }
         Employee actor = currentEmployee.require();
         RetailTransaction returnTx = locks.lockReturn(returnId, actor.getId(), proposedId);
+        if (returnTx.isBlind() && !Objects.equals(customerId(returnTx.getCustomer()), proposedId)) {
+            throw new RequestValidationException("The customer on a blind return is fixed when the return is opened");
+        }
         if (!ReturnStatePolicy.canEditItems(returnTx.getStatus()) || exposureReserved(returnId)) {
             throw new ReturnNotEditableException("Return " + returnId + " can no longer be changed");
         }
@@ -183,6 +254,12 @@ public class ReturnService {
     public ReturnItemResponse addItem(Long returnId, AddReturnItemRequest request) {
         RetailTransaction returnTx = lockEditableReturn(returnId);
         rejectClientPrice(request == null ? null : request.actualUnitPrice(), request == null ? null : request.refundTotal());
+        if (returnTx.isBlind()) {
+            return addBlindItem(returnTx, request);
+        }
+        if (request != null && !blank(request.sku())) {
+            throw new RequestValidationException("A receipt return item is selected from the original sale");
+        }
         if (request == null || request.originalSaleLineId() == null) {
             throw new RequestValidationException("Original sale line id is required");
         }
@@ -206,6 +283,7 @@ public class ReturnService {
         RetailTransactionLine item = new RetailTransactionLine(original.getProduct(), quantity, original.getActualUnitPrice());
         item.setTransaction(returnTx);
         item.setOriginalSaleLine(original);
+        item.setPriceSource(PriceSource.ORIGINAL_PURCHASE);
         item.setReason(reason);
         item.setCondition(condition);
         RetailTransactionLine saved = lines.saveAndFlush(item);
@@ -232,17 +310,26 @@ public class ReturnService {
         String previousCondition = item.getCondition();
         if (request.quantity() != null) {
             BigDecimal quantity = requirePositiveQuantity(request.quantity());
-            RetailTransactionLine original = item.getOriginalSaleLine();
-            if (original == null) {
-                throw new RequestValidationException("Return item is not linked to a purchased line");
+            if (returnTx.isBlind()) {
+                requireBlindQuantity(quantity);
+                item.setQuantity(quantity);
+            } else {
+                RetailTransactionLine original = item.getOriginalSaleLine();
+                if (original == null) {
+                    throw new RequestValidationException("Return item is not linked to a purchased line");
+                }
+                BigDecimal remaining = remainingQuantity(original, returnTx.getId(), item.getId());
+                if (quantity.compareTo(remaining) > 0) {
+                    throw new RequestValidationException("Return quantity exceeds the remaining returnable quantity of "
+                            + remaining.stripTrailingZeros().toPlainString());
+                }
+                item.setQuantity(quantity);
+                item.setActualUnitPrice(original.getActualUnitPrice());
+                item.setPriceSource(PriceSource.ORIGINAL_PURCHASE);
             }
-            BigDecimal remaining = remainingQuantity(original, returnTx.getId(), item.getId());
-            if (quantity.compareTo(remaining) > 0) {
-                throw new RequestValidationException("Return quantity exceeds the remaining returnable quantity of "
-                        + remaining.stripTrailingZeros().toPlainString());
-            }
-            item.setQuantity(quantity);
-            item.setActualUnitPrice(original.getActualUnitPrice());
+        }
+        if (returnTx.isBlind()) {
+            assertBlindBasket(returnTx);
         }
         if (!blank(request.reasonCode())) {
             item.setReason(parseReason(request.reasonCode()));
@@ -278,6 +365,10 @@ public class ReturnService {
 
     @Transactional
     public void assertQuantitiesStillReturnable(RetailTransaction returnTx) {
+        if (returnTx.isBlind()) {
+            assertBlindSettlement(returnTx);
+            return;
+        }
         lockOriginalSale(returnTx);
         for (RetailTransactionLine line : returnTx.getLines()) {
             RetailTransactionLine original = line.getOriginalSaleLine();
@@ -297,6 +388,157 @@ public class ReturnService {
             }
             line.setActualUnitPrice(original.getActualUnitPrice());
         }
+    }
+
+    private ReturnItemResponse addBlindItem(RetailTransaction returnTx, AddReturnItemRequest request) {
+        if (request == null || request.originalSaleLineId() != null) {
+            throw new RequestValidationException("A blind return item cannot reference a sale line");
+        }
+        String sku = requireSku(request.sku());
+        BigDecimal quantity = requirePositiveQuantity(request.quantity());
+        requireBlindQuantity(quantity);
+        String reason = parseReason(request.reasonCode());
+        String condition = parseCondition(request.condition());
+        if (returnTx.getLines().size() >= blindPolicy.getMaxLines()) {
+            throw new RequestValidationException(
+                    "A blind return cannot contain more than " + blindPolicy.getMaxLines() + " items");
+        }
+        Product product = products.findBySku(sku)
+                .orElseThrow(() -> new RequestValidationException("Product " + sku + " was not found"));
+        if (returnTx.getLines().stream().anyMatch(line -> line.getProduct().getId().equals(product.getId()))) {
+            throw new ReturnNotEditableException("This product is already selected on the return");
+        }
+        BigDecimal reference = catalogueReference(product);
+        BigDecimal projected = RefundCalculator.money(
+                RefundCalculator.total(returnTx.getLines()).add(RefundCalculator.lineAmount(quantity, reference)));
+        if (projected.compareTo(blindPolicy.getMaxRefund()) > 0) {
+            throw new RequestValidationException("Blind return total cannot exceed "
+                    + blindPolicy.getMaxRefund().toPlainString());
+        }
+        RetailTransactionLine item = new RetailTransactionLine(product, quantity, reference);
+        item.setTransaction(returnTx);
+        item.setPriceSource(PriceSource.CATALOGUE_REFERENCE);
+        item.setReason(reason);
+        item.setCondition(condition);
+        RetailTransactionLine saved = lines.saveAndFlush(item);
+        if (!returnTx.getLines().contains(saved)) {
+            returnTx.getLines().add(saved);
+        }
+        refreshProgress(returnTx);
+        recordLine(ActivityEventType.RETURN_LINE_ADDED, currentEmployee.require(), returnTx, saved,
+                null, null, null, false);
+        return mapper.toItem(saved);
+    }
+
+    private void assertBlindSettlement(RetailTransaction returnTx) {
+        if (returnTx.getOriginalTransaction() != null) {
+            throw new SaleNotReturnableException("A blind return cannot be linked to an original sale");
+        }
+        if (returnTx.getPurchaseVerification() != PurchaseVerification.UNAVAILABLE) {
+            throw new RequestValidationException("Purchase verification is unavailable on a blind return");
+        }
+        if (returnTx.getCustomer() == null) {
+            throw new RequestValidationException("An existing customer is required for a blind return");
+        }
+        assertBlindBasket(returnTx);
+        if (!returnTx.getTenderLines().isEmpty()
+                && returnTx.getTenderLines().get(0).getType() != TenderType.STORE_CREDIT) {
+            throw new RequestValidationException("A blind return can only be refunded as store credit");
+        }
+    }
+
+    private void assertBlindBasket(RetailTransaction returnTx) {
+        if (returnTx.getLines().size() > blindPolicy.getMaxLines()) {
+            throw new RequestValidationException(
+                    "A blind return cannot contain more than " + blindPolicy.getMaxLines() + " items");
+        }
+        for (RetailTransactionLine line : returnTx.getLines()) {
+            if (line.getOriginalSaleLine() != null || line.getPriceSource() != PriceSource.CATALOGUE_REFERENCE) {
+                throw new RequestValidationException("A blind return item cannot reference a sale line");
+            }
+            requireBlindQuantity(line.getQuantity());
+            if (!eligibleReference(line.getActualUnitPrice())) {
+                throw new RequestValidationException("Product " + line.getProduct().getSku()
+                        + " has no eligible catalogue reference price");
+            }
+            if (RefundCalculator.lineAmount(line.getQuantity(), line.getActualUnitPrice()).signum() <= 0) {
+                throw new RequestValidationException("Product " + line.getProduct().getSku()
+                        + " has no eligible catalogue reference price");
+            }
+        }
+        BigDecimal total = RefundCalculator.total(returnTx.getLines());
+        if (total.compareTo(blindPolicy.getMaxRefund()) > 0) {
+            throw new RequestValidationException("Blind return total cannot exceed "
+                    + blindPolicy.getMaxRefund().toPlainString());
+        }
+    }
+
+    private BigDecimal catalogueReference(Product product) {
+        BigDecimal price = product.getCurrentPrice();
+        if (!eligibleReference(price)) {
+            throw new RequestValidationException("Product " + product.getSku()
+                    + " has no eligible catalogue reference price");
+        }
+        BigDecimal snapshot = price.setScale(4, RoundingMode.UNNECESSARY);
+        if (RefundCalculator.lineAmount(BigDecimal.ONE, snapshot).signum() <= 0) {
+            throw new RequestValidationException("Product " + product.getSku()
+                    + " has no eligible catalogue reference price");
+        }
+        return snapshot;
+    }
+
+    private void requireBlindQuantity(BigDecimal quantity) {
+        if (quantity == null || quantity.signum() <= 0) {
+            throw new RequestValidationException("Return quantity must be greater than zero");
+        }
+        if (quantity.scale() > 4) {
+            throw new RequestValidationException("Return quantity supports at most 4 decimal places");
+        }
+        if (quantity.compareTo(blindPolicy.getMaxLineQuantity()) > 0) {
+            throw new RequestValidationException("Blind return quantity cannot exceed "
+                    + blindPolicy.getMaxLineQuantity().stripTrailingZeros().toPlainString());
+        }
+    }
+
+    private static boolean eligibleReference(BigDecimal price) {
+        return price != null && price.signum() > 0 && price.scale() <= 4;
+    }
+
+    private static ReturnBasis basis(String value) {
+        if (blank(value)) {
+            return ReturnBasis.RECEIPT;
+        }
+        try {
+            return ReturnBasis.valueOf(value.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new RequestValidationException("Return basis must be RECEIPT or BLIND");
+        }
+    }
+
+    private static String requireSku(String sku) {
+        if (blank(sku)) {
+            throw new RequestValidationException("Product sku is required");
+        }
+        String trimmed = sku.trim();
+        if (trimmed.length() > 64) {
+            throw new RequestValidationException("Product sku must be 64 characters or fewer");
+        }
+        return trimmed;
+    }
+
+    private static String requireLocation(String value, String name) {
+        if (blank(value)) {
+            throw new RequestValidationException(name + " is required");
+        }
+        String trimmed = value.trim();
+        if (trimmed.length() > 32) {
+            throw new RequestValidationException(name + " must be 32 characters or fewer");
+        }
+        return trimmed;
+    }
+
+    private static Long customerId(Customer customer) {
+        return customer == null ? null : customer.getId();
     }
 
     private RetailTransaction requireReturn(Long returnId) {
@@ -320,7 +562,9 @@ public class ReturnService {
             returnTx = locks.lockReturn(returnId, actor.getId());
         } else {
             RetailTransaction preview = requireReturn(returnId);
-            lockOriginalSale(preview);
+            if (preview.getOriginalTransaction() != null) {
+                lockOriginalSale(preview);
+            }
             returnTx = transactions.findLockedById(returnId)
                     .orElseThrow(() -> new ReturnNotFoundException(returnId));
             entityManager.refresh(returnTx);
@@ -399,7 +643,7 @@ public class ReturnService {
     private static void rejectClientPrice(BigDecimal actualUnitPrice, BigDecimal refundTotal) {
         if (actualUnitPrice != null || refundTotal != null) {
             throw new RequestValidationException(
-                    "Refund amounts are calculated from the original purchase price and cannot be submitted by the client");
+                    "Refund amounts are calculated by the server and cannot be submitted by the client");
         }
     }
 
@@ -431,9 +675,15 @@ public class ReturnService {
                             String previousCondition, boolean tenderCleared) {
         Map<String, Object> evidence = new LinkedHashMap<>();
         evidence.put("lineId", item.getId());
+        evidence.put("returnBasis", returnTx.getReturnBasis().name());
+        evidence.put("purchaseVerification", returnTx.getPurchaseVerification().name());
         RetailTransactionLine original = item.getOriginalSaleLine();
         evidence.put("saleLineId", original == null ? null : original.getId());
         evidence.put("sku", item.getProduct().getSku());
+        if (item.getPriceSource() != null) {
+            evidence.put("priceSource", item.getPriceSource().name());
+        }
+        evidence.put("unitPrice", RefundCalculator.money(RefundCalculator.unitPrice(item)).toPlainString());
         evidence.put("quantity", plain(item.getQuantity()));
         if (previousQuantity != null) {
             evidence.put("previousQuantity", plain(previousQuantity));

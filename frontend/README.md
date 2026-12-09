@@ -143,7 +143,7 @@ The register talks to PosSim (`/api/v1`) for every step of a return:
 | Customer selected | `GET /customers/{id}/purchases` |
 | Receipt lookup | `GET /transactions?receiptNumber=` |
 | First receipt line | `POST /returns` with the sale id, then `PATCH /returns/{id}` when a returning customer is attached, then `POST /returns/{id}/items` per line (never a price) |
-| Blind return | Client support exists, but Connected mode keeps it switched off until the blind-return backend WIP is committed. Then: `POST /returns` with `returnBasis` `BLIND`, customer, store `104`, register `1`, and items by catalogue `sku` |
+| Blind return | Attach an existing customer, choose No on proof of purchase, scan a catalogue SKU. `POST /returns` with `returnBasis` `BLIND`, customer, store `104`, register `1`, then items by `sku`. PosSim sets the price; tender is Store Credit; complete holds for manager (`BLIND_RETURN_REVIEW`) |
 | Void line, change quantity | `DELETE` / `PATCH /returns/{id}/items/{itemId}` |
 | Tender | `PUT /returns/{id}/tender`, then `POST /returns/{id}/complete` |
 | Held for a manager | `POST /returns/{id}/manager-decisions` with the manager's own credentials. That request does not replace the cashier's session |
@@ -151,9 +151,9 @@ The register talks to PosSim (`/api/v1`) for every step of a return:
 
 PosSim decides the refund amount. A receipt return uses the price paid on the original sale. Return lines carry no tax, and there is no 30-day return window.
 
-Remaining refundable quantities come from `GET /customers/{customerId}/purchases` using the sale's `customerId` (original purchaser), not the returning customer. The register does not invent remaining qty. PosSim has no product-list API; seed catalogue SKUs are documented for when blind returns are enabled.
+Remaining refundable quantities come from `GET /customers/{customerId}/purchases` using the sale's `customerId` (original purchaser), not the returning customer. The register does not invent remaining qty. PosSim has no product-list API; Connected blind returns use seed catalogue SKUs such as `BOTTLE-003`, `NIKE-002`, `SONY-001`, and `JACKET-004`.
 
-**Features switched off in Connected mode** because PosSim does not support them (or the matching backend is still WIP). Their keys are greyed out and explain why; the code stays in place for Demo mode:
+**Features switched off in Connected mode** because PosSim does not support them. Their keys are greyed out and explain why; the code stays in place for Demo mode:
 
 - Till operations: post void, paid out, no sale, safe drop, till reconcile
 - Training mode
@@ -163,7 +163,6 @@ Remaining refundable quantities come from `GET /customers/{customerId}/purchases
 - Cancelling after the cash drawer opens
 - Returns from more than one receipt in a transaction
 - A return and a new sale in the same transaction
-- Blind / no-receipt returns (until the blind-return backend lands)
 
 ### Events
 

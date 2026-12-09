@@ -3,6 +3,8 @@ package com.returna.oraclepossim.model.transaction;
 import com.returna.oraclepossim.model.catalog.Product;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -32,8 +34,17 @@ public class RetailTransactionLine {
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal quantity;
 
+    /**
+     * Unit price used to calculate the refund. On a receipt line this is the price paid.
+     * On a blind line it is the catalogue price captured when the item was selected.
+     */
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal actualUnitPrice;
+
+    /** Null on a line written before this column existed. A linked sale line is an original purchase. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "price_source", length = 32)
+    private PriceSource priceSource;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "original_sale_line_id")
@@ -88,6 +99,17 @@ public class RetailTransactionLine {
 
     public void setActualUnitPrice(BigDecimal actualUnitPrice) {
         this.actualUnitPrice = actualUnitPrice;
+    }
+
+    public PriceSource getPriceSource() {
+        if (priceSource != null) {
+            return priceSource;
+        }
+        return originalSaleLine == null ? null : PriceSource.ORIGINAL_PURCHASE;
+    }
+
+    public void setPriceSource(PriceSource priceSource) {
+        this.priceSource = priceSource;
     }
 
     public RetailTransactionLine getOriginalSaleLine() {

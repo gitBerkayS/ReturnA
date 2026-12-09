@@ -31,6 +31,7 @@ import static com.returna.oraclepossim.service.behaviour.BehaviourIds.SPLIT_SEQU
 import static com.returna.oraclepossim.service.behaviour.BehaviourIds.TENDER_DIVERGENCE;
 import static com.returna.oraclepossim.service.behaviour.BehaviourIds.TX_HIGH_VALUE;
 import static com.returna.oraclepossim.service.behaviour.BehaviourIds.TX_NO_CUSTOMER;
+import static com.returna.oraclepossim.service.behaviour.BehaviourIds.TX_SHORT_WINDOW_OPENED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -519,6 +520,13 @@ class BehaviourMathTest {
         assertFalse(signal(T0, T0.plus(7, ChronoUnit.DAYS).plusSeconds(1), true));
         assertFalse(signal(T0, T0.minusSeconds(1), true));
         assertFalse(signal(null, T0, true));
+        Attempt noSale = new Attempt(1, CUSTOMER, EMPLOYEE, null, T0, BehaviourAttemptStatus.COMPLETED,
+                new BigDecimal("12.50"), null, TenderType.STORE_CREDIT, List.of("BOTTLE-003"), List.of(),
+                true, false, false, false, null, T0);
+        BehaviourResult blind = score(T0, 1, CUSTOMER, List.of(noSale), List.of());
+        assertFalse(blind.contributions().stream().anyMatch(row ->
+                TX_SHORT_WINDOW_OPENED.equals(row.anomalyId()) || TENDER_DIVERGENCE.equals(row.anomalyId())
+                        || TX_NO_CUSTOMER.equals(row.anomalyId())));
         assertFalse(signal(T0, T0.plus(1, ChronoUnit.DAYS), false));
     }
 

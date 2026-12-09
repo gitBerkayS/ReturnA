@@ -78,6 +78,8 @@ public class AuthorizationRecoveryService {
         Map<String, Object> evidence = new LinkedHashMap<>();
         evidence.put("previousStatus", TransactionStatus.PENDING_AUTHORIZATION.name());
         evidence.put("status", TransactionStatus.CANCELLED.name());
+        evidence.put("returnBasis", returnTx.getReturnBasis().name());
+        evidence.put("purchaseVerification", returnTx.getPurchaseVerification().name());
         evidence.put("managerRole", manager.getRole().name());
         evidence.put("justification", justification);
         String recorded = ActivityEvidence.json(evidence);

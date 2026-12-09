@@ -24,6 +24,8 @@ public record ReturnResponse(
         AssessmentResponse assessment,
         ManagerReviewResponse managerReview,
         EnforcementResponse enforcement,
-        RefundDecisionResponse decision
+        RefundDecisionResponse decision,
+        String returnBasis,
+        String purchaseVerification
 ) {
 }

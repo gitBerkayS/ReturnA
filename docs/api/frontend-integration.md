@@ -33,6 +33,18 @@ Session, CSRF, and login are in [Authentication](authentication.md).
 5. `POST /api/v1/returns/{returnId}/complete` with an empty body.
 6. Branch on the [result](#reading-complete).
 
+### Blind return
+
+1. Authenticate as above.
+2. `GET /api/v1/customers?query=...` and select an existing `customerId`. Customer create stays `501`.
+3. Open `POST /api/v1/returns` with `returnBasis` `BLIND`, that `customerId`, and the workstation `storeId` and `registerId`. Do not send `originalTransactionId`.
+4. Add items by product `sku`. The response carries `priceSource` `CATALOGUE_REFERENCE` and the server unit price. Do not send a price or a total. Do not send `originalSaleLineId`.
+5. `PUT /api/v1/returns/{returnId}/tender` with `tenderType` `STORE_CREDIT` only.
+6. `POST /api/v1/returns/{returnId}/complete`. Expect `PENDING_MANAGER` with `decision.governingReason` `BLIND_RETURN_REVIEW` when the route does not deny.
+7. A different manager settles with `POST /api/v1/returns/{returnId}/manager-decisions`.
+
+A `proof_type_selected` or `blind_return` POS event can be stored beside that workflow. It does not open the return, price a line, select a tender, or settle.
+
 A return the client reads during `complete` can be `PENDING_AUTHORIZATION`. That status means the route has not been applied yet, or a later apply left it there. Call `complete` again. It is not a hold and it is not a settlement.
 
 ## Reading `complete`
@@ -50,7 +62,7 @@ A return the client reads during `complete` can be `PENDING_AUTHORIZATION`. That
 
 `decision` is the backend settlement outcome. `assessment` is the authorization route's own score. The `local` route leaves `assessment` null. A later manager decision does not change `assessment.decision`. `enforcement` is present when a ceiling stopped automatic settlement, and null when the hold is only behavioural or only the route. `decision.reviewPriority` is `HIGH` or `STANDARD` on a hold, and null otherwise.
 
-Reason codes on `decision.reasonCodes` include `ROUTE_APPROVE`, `ROUTE_MANAGER_REVIEW`, `ROUTE_DENY`, `STOP_LOSS`, `EXPOSURE_WITHIN_LIMIT`, `BEHAVIOUR_NORMAL`, `BEHAVIOUR_ELEVATED`, `BEHAVIOUR_MANAGER_APPROVAL_RECOMMENDED`, `BEHAVIOUR_HIGH_PRIORITY_REVIEW`, `BEHAVIOUR_SHADOW`, `SCOPE_RESTRICTED`, and `AUTHORIZATION_WITHIN_GRANT`. `governingReason` is the one that set `outcome`. The others stay in the list.
+Reason codes on `decision.reasonCodes` include `ROUTE_APPROVE`, `ROUTE_MANAGER_REVIEW`, `ROUTE_DENY`, `STOP_LOSS`, `EXPOSURE_WITHIN_LIMIT`, `BEHAVIOUR_NORMAL`, `BEHAVIOUR_ELEVATED`, `BEHAVIOUR_MANAGER_APPROVAL_RECOMMENDED`, `BEHAVIOUR_HIGH_PRIORITY_REVIEW`, `BEHAVIOUR_SHADOW`, `SCOPE_RESTRICTED`, `AUTHORIZATION_WITHIN_GRANT`, and `BLIND_RETURN_REVIEW`. `governingReason` is the one that set `outcome`. The others stay in the list. A blind return that is not route-denied always includes `BLIND_RETURN_REVIEW`, and a grant does not waive it.
 
 In shadow mode `behaviourApplied` is false, the score fields are null, and `reasonCodes` contains `BEHAVIOUR_SHADOW`. The score is stored after settlement and is not on this object. In enforce mode, `MANAGER_APPROVAL_RECOMMENDED` and `HIGH_PRIORITY_REVIEW` hold the current return. `NORMAL` and `ELEVATED` do not.
 

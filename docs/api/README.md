@@ -21,7 +21,7 @@ Requests and responses use JSON. Send `Content-Type: application/json` on reques
 | Return amounts | `refundTotal`, return-item `actualUnitPrice`, `lineRefundAmount`, and tender `amount` are half-up to two decimal places. Return `quantity` uses the same `decimal(19,4)` column; a later read serializes it at scale 4 (`0.5000`). |
 | Client prices | The client does not send a unit price or a refund total. `actualUnitPrice`, `refundTotal`, and tender `amount` on input are rejected with `400`. |
 
-`actualUnitPrice` on a return item is the unit price paid on the original sale line. It is not the product's current price.
+`actualUnitPrice` on a receipt return item is the unit price paid on the original sale line. On a blind return item it is the catalogue reference price snapshotted when the line was added. See [Returns](returns.md).
 
 Enum values are case-sensitive. `reasonCode`, `condition`, and manager `decision` are trimmed before they are matched. `tenderType` is deserialized as an enum and is not trimmed.
 

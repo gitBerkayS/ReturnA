@@ -1,6 +1,13 @@
 # Returns
 
-A return is a `RETURN` transaction linked to one completed `SALE`. The original sale is the source of store, register, business date, the purchaser, and line prices. The return transaction is the new record identified by `returnId`. The purchaser copied onto the return and a cashier-identified returning customer are two different fields.
+A return is a `RETURN` transaction identified by `returnId`. There are two bases:
+
+| `returnBasis` | How it is opened | Customer | Price |
+| --- | --- | --- | --- |
+| `RECEIPT` | Linked to one completed `SALE` | Purchaser copied from the sale. A cashier may also set `returningCustomerId`. | Original sale-line `actualUnitPrice` (`priceSource` `ORIGINAL_PURCHASE`) |
+| `BLIND` | No original sale. Purchase verification is `UNAVAILABLE`. | An existing customer is required at create. That customer is both `customer` and `returningCustomerId`. | Catalogue `currentPrice` snapshotted onto the line (`priceSource` `CATALOGUE_REFERENCE`) |
+
+Omitting `returnBasis` on create is a receipt return. A client POS event such as `proof_type_selected` or `blind_return` does not open a return.
 
 The client does not set `status`. Item edits are allowed only in `IN_PROGRESS` and `READY_FOR_TENDER`.
 
@@ -41,18 +48,20 @@ If the final quantity check fails after the route responds, `status` is set back
 
 ## Refund amount
 
-The unit price is the original sale line's `actualUnitPrice`, which is the price paid on that line. It is separate from the product's current price.
+The server calculates every refund. A submitted `actualUnitPrice` or `refundTotal` on an item, or `amount` on a tender, is `400`:
+
+`Refund amounts are calculated by the server and cannot be submitted by the client`
 
 ```text
-lineRefundAmount = halfUp(quantity × original actualUnitPrice, 2)
+lineRefundAmount = halfUp(quantity × stored unit price, 2)
 refundTotal      = halfUp(sum of lineRefundAmount, 2)
 ```
 
-A submitted `actualUnitPrice` or `refundTotal` on an item, or `amount` on a tender, is `400`:
-
-`Refund amounts are calculated from the original purchase price and cannot be submitted by the client`
+On a receipt return the stored unit price is the original sale line's `actualUnitPrice`. On a blind return it is the catalogue `currentPrice` captured when the item was selected. That snapshot stays on the line after the catalogue changes. It is a reference price, not a verified purchase price.
 
 The tender `amount` is set to `refundTotal` when the tender is selected and again when the return is settled. While items change, an existing tender's amount is updated to the new total. If the total is not positive, the tender is removed.
+
+A blind return may only select `STORE_CREDIT`. `CASH` and `ORIGINAL_CARD` are `400`: `A blind return can only be refunded as store credit`.
 
 ## Quantity
 
@@ -75,7 +84,7 @@ The sale line must belong to the original sale. A missing line is `400`, not `40
 
 Quantity above the remaining amount is `400`: `Return quantity exceeds the remaining returnable quantity of {remaining}`. `{remaining}` is the plain decimal without trailing zeros.
 
-`complete` and a manager `APPROVE` run this check again while the original sale and the return are locked.
+`complete` and a manager `APPROVE` run this check again while the original sale and the return are locked. A blind return has no sale lock and no sale-line remainder. It rechecks the stored catalogue snapshot, the blind quantity and line limits, the refund total cap, and that the tender is `STORE_CREDIT`.
 
 ## Reason and condition
 
@@ -93,9 +102,9 @@ Values are trimmed and then matched exactly. Any other value is `400`.
 | Field | Type | Description |
 | --- | --- | --- |
 | `returnId` | number | Return transaction id. |
-| `originalTransactionId` | number or null | Linked sale id. |
-| `originalPurchaserId` | number or null | Customer on the original sale. Null when that sale has no customer. Not changed by `PATCH`. |
-| `returningCustomerId` | number or null | Customer the cashier associated with this return. Null until `PATCH` sets one. |
+| `originalTransactionId` | number or null | Linked sale id. Null on a blind return. |
+| `originalPurchaserId` | number or null | Customer on the original sale. Null on a blind return and when a receipt sale has no customer. Not changed by `PATCH`. |
+| `returningCustomerId` | number or null | Cashier-identified returning customer. On a blind return this is the required customer from create. |
 | `type` | string | `RETURN`. |
 | `status` | string | See [Status](#status). |
 | `refundTotal` | number | Calculated total, two decimal places. `0.00` when there are no items. |
@@ -106,20 +115,23 @@ Values are trimmed and then matched exactly. Any other value is `400`.
 | `managerReview` | object or null | Present after a manager decision. See [Manager review](manager-review.md). |
 | `enforcement` | object or null | Present when automatic settlement was stopped for financial exposure. Null on an ordinary approval and on a behavioural hold that is inside the exposure ceilings. |
 | `decision` | object or null | Unified refund decision recorded when `complete` applies an authorization result. Null before that. See [Decision](#decision). |
+| `returnBasis` | string | `RECEIPT` or `BLIND`. |
+| `purchaseVerification` | string | `VERIFIED` on a receipt return. `UNAVAILABLE` on a blind return. Unavailable is not a fraud finding. |
 
 ### Return item
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `returnItemId` | number | Id for `PATCH` and `DELETE`. |
-| `originalSaleLineId` | number or null | Linked sale line. |
+| `originalSaleLineId` | number or null | Linked sale line. Null on a blind line. |
 | `sku` | string | Product SKU. |
 | `description` | string | Product description. |
 | `quantity` | number | Selected quantity. Scale 4 after the line is read back from the database. |
-| `actualUnitPrice` | number | Original unit price, half-up to two decimal places. |
+| `actualUnitPrice` | number | Unit price used for the refund, half-up to two decimal places. |
 | `lineRefundAmount` | number | Line refund, half-up to two decimal places. |
 | `reasonCode` | string | Stored reason. |
 | `condition` | string | Stored condition. |
+| `priceSource` | string or null | `ORIGINAL_PURCHASE` or `CATALOGUE_REFERENCE`. |
 
 ### Tender
 
@@ -169,7 +181,9 @@ Written when the authorization result includes an assessment. `decision` here is
 | `exposureExceeded` | boolean | `true` when a customer or employee ceiling was exceeded. |
 | `exposureScopes` | array | Customer scope when the sale has a customer, then the employee scope. Same shape as `enforcement.scopes`. |
 
-Reason codes: `ROUTE_APPROVE`, `ROUTE_MANAGER_REVIEW`, `ROUTE_DENY`, `STOP_LOSS`, `EXPOSURE_WITHIN_LIMIT`, `BEHAVIOUR_NORMAL`, `BEHAVIOUR_ELEVATED`, `BEHAVIOUR_MANAGER_APPROVAL_RECOMMENDED`, `BEHAVIOUR_HIGH_PRIORITY_REVIEW`, `BEHAVIOUR_SHADOW`, `SCOPE_RESTRICTED`.
+Reason codes: `ROUTE_APPROVE`, `ROUTE_MANAGER_REVIEW`, `ROUTE_DENY`, `STOP_LOSS`, `EXPOSURE_WITHIN_LIMIT`, `BEHAVIOUR_NORMAL`, `BEHAVIOUR_ELEVATED`, `BEHAVIOUR_MANAGER_APPROVAL_RECOMMENDED`, `BEHAVIOUR_HIGH_PRIORITY_REVIEW`, `BEHAVIOUR_SHADOW`, `SCOPE_RESTRICTED`, `AUTHORIZATION_WITHIN_GRANT`, `BLIND_RETURN_REVIEW`.
+
+`BLIND_RETURN_REVIEW` is a business rule on every blind return that is not route-denied. A scope grant does not waive it. Precedence among holds is route manager review, then stop-loss, then enforced behavioural hold, then blind review.
 
 A route `DENY` stays `DENY`. A behavioural recommendation does not deny a refund. `NORMAL` and `ELEVATED` do not block settlement. `MANAGER_APPROVAL_RECOMMENDED` and `HIGH_PRIORITY_REVIEW` hold the current return when `mode` is `ENFORCE`. `HIGH` sets `reviewPriority` to `HIGH`. Stop-loss also holds, and it does not turn a route denial into a hold. Shadow mode records `BEHAVIOUR_SHADOW` and does not use the score.
 
@@ -198,13 +212,19 @@ After the `returna` route holds a return, `assessment` is populated and `status`
 
 ## `POST /api/v1/returns`
 
-Opens an `IN_PROGRESS` return for one completed sale. Copies the sale's store, register, business date, and customer. The authenticated employee is stored on the return. None of those copied fields appear in the response.
+Opens an `IN_PROGRESS` return. The authenticated employee is stored on the return. Access: employee. CSRF required. Success: `201` and a [return object](#return-object).
 
-Access: employee. CSRF required. Success: `201` and a [return object](#return-object).
+### Receipt return
+
+Omit `returnBasis`, or send `RECEIPT`. Copies the sale's store, register, business date, and purchaser.
 
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
 | `originalTransactionId` | number | yes | Id of a `COMPLETED` `SALE`. |
+| `returnBasis` | string | no | `RECEIPT`, or omit. |
+| `customerId` | number | no | Must be absent. |
+| `storeId` | string | no | Must be absent. |
+| `registerId` | string | no | Must be absent. |
 
 ```json
 { "originalTransactionId": 1 }
@@ -213,10 +233,41 @@ Access: employee. CSRF required. Success: `201` and a [return object](#return-ob
 | Status | When | Message |
 | --- | --- | --- |
 | `400` | `originalTransactionId` is missing | `Original transaction id is required` |
+| `400` | A blind-only field is present | `A receipt return is opened from the original sale` |
 | `404` | No transaction has that id | `Transaction {id} was not found` |
 | `409` | The transaction is not a sale | `A return cannot be created from another return` |
 | `409` | The sale is not `COMPLETED` | `An incomplete sale cannot be returned` |
 | `409` | Restriction enforcement is on and the sale's customer or the caller is restricted | [Scope restriction](errors.md#scope-restriction). The return is not created. |
+
+### Blind return
+
+Send `returnBasis` `BLIND`. Requires an existing customer. Does not create a sale, a purchaser, or a customer. Store and register are the workstation that opened the return. Business date is the exposure clock's current date.
+
+| Field | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `returnBasis` | string | yes | `BLIND`. |
+| `customerId` | number | yes | Existing customer id. |
+| `storeId` | string | yes | Non-blank, at most 32 characters. |
+| `registerId` | string | yes | Non-blank, at most 32 characters. |
+| `originalTransactionId` | number | no | Must be absent. |
+
+```json
+{
+  "returnBasis": "BLIND",
+  "customerId": 2,
+  "storeId": "001",
+  "registerId": "02"
+}
+```
+
+| Status | When | Message |
+| --- | --- | --- |
+| `400` | `customerId` is missing | `An existing customer is required for a blind return` |
+| `400` | `storeId` or `registerId` is missing | `Store id is required` / `Register id is required` |
+| `400` | `originalTransactionId` is present | `A blind return cannot be linked to an original sale` |
+| `400` | `returnBasis` is not `RECEIPT` or `BLIND` | `Return basis must be RECEIPT or BLIND` |
+| `404` | No customer has that id | `Customer {id} was not found` |
+| `409` | Restriction enforcement is on and the customer or the caller is restricted | [Scope restriction](errors.md#scope-restriction). The return is not created. |
 
 ## `GET /api/v1/returns/{returnId}`
 
@@ -230,9 +281,9 @@ The held-return list is a different route and requires `MANAGER`. See [Manager r
 
 ## `POST /api/v1/returns/{returnId}/items`
 
-Adds one purchased line at the original unit price. The first item moves `IN_PROGRESS` to `READY_FOR_TENDER`.
+Adds one line. The first item moves `IN_PROGRESS` to `READY_FOR_TENDER`. Access: employee. CSRF required. Success: `201` and a [return item](#return-item).
 
-Access: employee. CSRF required. Success: `201` and a [return item](#return-item).
+### Receipt return item
 
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
@@ -240,6 +291,7 @@ Access: employee. CSRF required. Success: `201` and a [return item](#return-item
 | `quantity` | number | yes | Greater than zero and at most the [remaining quantity](#quantity). |
 | `reasonCode` | string | yes | See [Reason and condition](#reason-and-condition). |
 | `condition` | string | yes | See [Reason and condition](#reason-and-condition). |
+| `sku` | string | no | Must be absent. |
 | `actualUnitPrice` | number | no | Rejected when present. |
 | `refundTotal` | number | no | Rejected when present. |
 
@@ -252,11 +304,34 @@ Access: employee. CSRF required. Success: `201` and a [return item](#return-item
 }
 ```
 
+### Blind return item
+
+Selects a product from the catalogue. The server snapshots `currentPrice` onto the line as `CATALOGUE_REFERENCE`. Sale-line quantity rules do not apply. One product may appear once. Defaults: at most 2 units per line, 5 lines, and a `200.00` refund total (`possim.blind-return.*`). A zero or negative catalogue price is rejected.
+
+| Field | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `sku` | string | yes | Existing product SKU, at most 64 characters. |
+| `quantity` | number | yes | Greater than zero and at most `possim.blind-return.max-line-quantity`. |
+| `reasonCode` | string | yes | See [Reason and condition](#reason-and-condition). |
+| `condition` | string | yes | See [Reason and condition](#reason-and-condition). |
+| `originalSaleLineId` | number | no | Must be absent. |
+| `actualUnitPrice` | number | no | Rejected when present. |
+| `refundTotal` | number | no | Rejected when present. |
+
+```json
+{
+  "sku": "BOTTLE-003",
+  "quantity": 1,
+  "reasonCode": "CHANGED_MIND",
+  "condition": "NEW"
+}
+```
+
 | Status | When |
 | --- | --- |
-| `400` | Missing line id, unknown line, line from another sale, quantity not positive, quantity above the remainder, unknown reason or condition, or a client price. |
+| `400` | Missing line id or sku for that basis, unknown line or product, quantity or eligibility failure, unknown reason or condition, or a client price. |
 | `404` | Return id is missing or is not a return. |
-| `409` | The line is already on this return, or `status` is not editable. Message when not editable: `Return {returnId} can no longer be changed`. |
+| `409` | The line or product is already on this return, or `status` is not editable. Message when not editable: `Return {returnId} can no longer be changed`. |
 | `409` | Restriction enforcement is on and the return's customer, its opener, or the caller is restricted | [Scope restriction](errors.md#scope-restriction). The item is not added. |
 
 The response that creates the line can echo the submitted quantity scale (`0.5`). A later `GET` serializes the persisted scale (`0.5000`).
@@ -271,7 +346,7 @@ Access: employee. CSRF not required. Success: `200` and a JSON array. Order is n
 
 ## `PATCH /api/v1/returns/{returnId}/items/{returnItemId}`
 
-Updates `quantity`, `reasonCode`, or `condition`. At least one must be present. Omitted text fields are left unchanged. A non-null `quantity` replaces the quantity and refreshes `actualUnitPrice` from the original sale line. The line refund and, when a tender exists, the tender amount are recalculated.
+Updates `quantity`, `reasonCode`, or `condition`. At least one must be present. Omitted text fields are left unchanged. A non-null `quantity` replaces the quantity. On a receipt return the unit price is refreshed from the original sale line. On a blind return the catalogue snapshot already on the line is kept. The line refund and, when a tender exists, the tender amount are recalculated.
 
 Access: employee. CSRF required. Success: `200` and the return item.
 
@@ -328,6 +403,7 @@ Access: employee. CSRF required. Success: `200` and the [return object](#return-
 | `400` | `tenderType` is not a known value | JSON parse error naming the three values |
 | `400` | `amount` is present | Client price message under [Refund amount](#refund-amount) |
 | `400` | Calculated total is not positive | `Refund total must be greater than zero` |
+| `400` | Blind return and `tenderType` is not `STORE_CREDIT` | `A blind return can only be refunded as store credit` |
 | `409` | Status is not `READY_FOR_TENDER`, or the return has no items | `Add items before selecting a refund tender`, or `Return has no items` |
 | `409` | Restriction enforcement is on and the return's customer, its opener, or the caller is restricted | [Scope restriction](errors.md#scope-restriction). The tender is not changed. |
 
@@ -339,9 +415,10 @@ Access: employee. CSRF required.
 
 Success is `200` and the return object for every decision, including deny and manager review. The outcome is `status`, not the HTTP status.
 
-| Route decision | Exposure | Stored `status` | Reservation | Refund settled |
+| Route decision | Exposure / policy | Stored `status` | Reservation | Refund settled |
 | --- | --- | --- | --- | --- |
-| `APPROVE` | At or under both ceilings | `COMPLETED` | `SETTLED` | yes |
+| `APPROVE` | At or under both ceilings, receipt return | `COMPLETED` | `SETTLED` | yes |
+| `APPROVE` | Blind return (`BLIND_RETURN_REVIEW`) | `PENDING_MANAGER` | `RESERVED` | no |
 | `APPROVE` | Over the customer or employee ceiling | `PENDING_MANAGER` | `RESERVED` | no |
 | `DENY` | Any | `DENIED` | `RELEASED` | no |
 | `MANAGER_REVIEW` | Any | `PENDING_MANAGER` | `RESERVED` | no |
@@ -391,7 +468,7 @@ An unrecognized `possim.tender.authorization-route` throws `IllegalStateExceptio
 
 ## `PATCH /api/v1/returns/{returnId}`
 
-Associates, replaces, or clears the returning customer on a receipt-backed return. It does not create a customer and does not edit a customer profile. `POST /api/v1/customers` and `PATCH /api/v1/customers/{customerId}` stay `501`.
+Associates, replaces, or clears the returning customer on a receipt-backed return. On a blind return the customer is fixed at create: sending the same id is `200`, and any other id or `null` is `400` with `The customer on a blind return is fixed when the return is opened`. It does not create a customer and does not edit a customer profile. `POST /api/v1/customers` and `PATCH /api/v1/customers/{customerId}` stay `501`.
 
 Access: employee. CSRF required. An anonymous call that includes a CSRF token receives an empty `401`. A missing or mismatched CSRF token is `403` and does not change the return.
 
@@ -409,7 +486,7 @@ The id comes from [customer search](customers.md#get-apiv1customers). Send that 
 
 The field must be present. An empty object is `400` with message `Provide a returning customer id, or null to clear it`. Unknown JSON fields are ignored. A non-numeric id is `400` from JSON parsing and does not change the return.
 
-A submitted `actualUnitPrice` or `refundTotal` is `400` with the same message as an item edit: `Refund amounts are calculated from the original purchase price and cannot be submitted by the client`. The prices and the total stay as they were.
+A submitted `actualUnitPrice` or `refundTotal` is `400` with the same message as an item edit: `Refund amounts are calculated by the server and cannot be submitted by the client`. The prices and the total stay as they were.
 
 Success is `200` and the [return object](#return-object). Both identities are on that object.
 

@@ -31,6 +31,12 @@ public final class DecisionReasons {
     public static final String DECISION_PERSISTENCE_FAILED = "DECISION_PERSISTENCE_FAILED";
     public static final String RESTRICTION_PERSISTENCE_FAILED = "RESTRICTION_PERSISTENCE_FAILED";
 
+    /**
+     * A blind return must be reviewed before it settles. This is a business rule.
+     * It is not a behavioural point and a scope grant does not waive it.
+     */
+    public static final String BLIND_RETURN_REVIEW = "BLIND_RETURN_REVIEW";
+
     public static final String PRIORITY_STANDARD = "STANDARD";
     public static final String PRIORITY_HIGH = "HIGH";
 

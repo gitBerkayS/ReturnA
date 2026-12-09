@@ -101,7 +101,7 @@ public class TenderService {
         Employee actor = currentEmployee.require();
         if (request != null && request.amount() != null) {
             throw new RequestValidationException(
-                    "Refund amounts are calculated from the original purchase price and cannot be submitted by the client");
+                    "Refund amounts are calculated by the server and cannot be submitted by the client");
         }
         if (request == null || request.tenderType() == null) {
             throw new RequestValidationException("Tender type is required");
@@ -111,6 +111,9 @@ public class TenderService {
             throw new ReturnNotEditableException("Add items before selecting a refund tender");
         }
         restrictions.assertClear(returnTx, actor);
+        if (returnTx.isBlind() && request.tenderType() != TenderType.STORE_CREDIT) {
+            throw new RequestValidationException("A blind return can only be refunded as store credit");
+        }
         if (returnTx.getLines().isEmpty()) {
             throw new ReturnCompletionException("Return has no items");
         }
@@ -125,6 +128,8 @@ public class TenderService {
         if (previousType == null || !previousType.equals(request.tenderType().name())) {
             Map<String, Object> evidence = new LinkedHashMap<>();
             evidence.put("tenderType", request.tenderType().name());
+            evidence.put("returnBasis", returnTx.getReturnBasis().name());
+            evidence.put("purchaseVerification", returnTx.getPurchaseVerification().name());
             if (previousType != null) {
                 evidence.put("previousTenderType", previousType);
             }
@@ -364,6 +369,8 @@ public class TenderService {
         if (!returnTx.getTenderLines().isEmpty()) {
             evidence.put("tenderType", returnTx.getTenderLines().get(0).getType().name());
         }
+        evidence.put("returnBasis", returnTx.getReturnBasis().name());
+        evidence.put("purchaseVerification", returnTx.getPurchaseVerification().name());
         evidence.put("route", authorization.selectedRoute());
         if (result != null && result.assessment() != null) {
             AssessmentPayload assessment = result.assessment();

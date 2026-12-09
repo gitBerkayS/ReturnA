@@ -20,8 +20,6 @@
     createCustomer: 'Creating a customer',
     cancelAfterDrawer: 'Cancelling a return after the drawer opens',
     multiReceipt: 'Returning from more than one receipt in a transaction',
-    // Connected mode stays off until the blind-return backend WIP is committed with this client.
-    blindReturn: 'Blind returns (no-receipt SKU returns)',
   };
 
   function readMode() {

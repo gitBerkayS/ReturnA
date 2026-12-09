@@ -8,6 +8,11 @@ public record AddReturnItemRequest(
         String reasonCode,
         String condition,
         BigDecimal actualUnitPrice,
-        BigDecimal refundTotal
+        BigDecimal refundTotal,
+        String sku
 ) {
+    public AddReturnItemRequest(Long originalSaleLineId, BigDecimal quantity, String reasonCode,
+                                String condition, BigDecimal actualUnitPrice, BigDecimal refundTotal) {
+        this(originalSaleLineId, quantity, reasonCode, condition, actualUnitPrice, refundTotal, null);
+    }
 }

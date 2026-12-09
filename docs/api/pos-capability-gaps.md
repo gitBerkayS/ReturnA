@@ -1,6 +1,6 @@
 # POS capability gaps
 
-The sections below are required by the cashier sequence and by [Fraud cases](../fraud-cases.md). Customer search, purchase history, and associating an existing customer with a receipt-backed return are implemented. The remaining sections are not implemented. Their `501` routes stay `501`. POS event ingestion records a claim and does not perform any of them.
+The sections below are required by the cashier sequence and by [Fraud cases](../fraud-cases.md). Customer search, purchase history, associating an existing customer with a receipt-backed return, and blind returns for an existing customer are implemented. The remaining sections are not implemented. Their `501` routes stay `501`. POS event ingestion records a claim and does not perform any of them.
 
 ## Customer search
 
@@ -28,17 +28,13 @@ The signed-in employee is the actor. A `customer_attached` event can be stored b
 
 The sale, the purchaser copy, quantities, unit prices, and the refund total stay as they were. Exposure and behavioural history stay on the purchaser. A restriction on the purchaser, the current returning customer, the proposed customer, or the cashier blocks the change while enforcement is on. Removing the association does not clear that block.
 
-Fraud cases: [One receipt used with different customers](../fraud-cases.md#one-receipt-used-with-different-customers), [No-receipt refunds on newly created customers](../fraud-cases.md#no-receipt-refunds-on-newly-created-customers), and [No-receipt returns of the same item at different stores](../fraud-cases.md#no-receipt-returns-of-the-same-item-at-different-stores). Naming a different returning customer does not add a score. No-receipt returns are still not implemented.
+Fraud cases: [One receipt used with different customers](../fraud-cases.md#one-receipt-used-with-different-customers), [No-receipt refunds on newly created customers](../fraud-cases.md#no-receipt-refunds-on-newly-created-customers), and [No-receipt returns of the same item at different stores](../fraud-cases.md#no-receipt-returns-of-the-same-item-at-different-stores). Naming a different returning customer does not add a score. A no-receipt return is a [blind return](#blind-returns).
 
 ## Blind returns
 
-Required data: `POST /api/v1/returns` requires `originalTransactionId` of a completed sale. There is no return without a sale line, and no line priced from a catalog policy instead of that sale.
+Implemented for an existing customer. `POST /api/v1/returns` with `returnBasis` `BLIND`, `customerId`, `storeId`, and `registerId` opens the return. The contract is [Returns](returns.md#blind-return). Items are added by product `sku`. The server snapshots the catalogue `currentPrice` onto the line. Client prices are rejected. Refund tender is `STORE_CREDIT` only. Settlement always requires manager review (`BLIND_RETURN_REVIEW`) unless the authorization route denies. `POST /api/v1/customers` stays `501`, so anonymous and newly created customers are out of scope.
 
-API: a blind return needs its own create path. `proof_type_selected` and `blind_return_started` can be stored as evidence. They do not create the return. The client unit price is not an accepted field.
-
-Authorization: the signed-in cashier opens it. A manager claim inside an event is not the authorization. Existing restriction checks apply before tender. A blind return is not a way around a `PENDING_MANAGER` hold.
-
-Financial integrity: the server prices the line from the catalog or from an explicit server policy. The client does not send the refund amount. Exposure ceilings, quantity rules, and the tender route still apply. Creating the return does not settle it.
+`proof_type_selected` and `blind_return` can be stored as evidence. They do not create the return. A manager claim inside an event is not the authorization. Existing restriction checks and grants still apply. Creating the return does not settle it. Blind returns appear on the customer's transactions and activity. They do not appear as purchases.
 
 Fraud cases: [Blind return after failed receipt lookups](../fraud-cases.md#blind-return-after-failed-receipt-lookups), [Blind return after a fully returned receipt](../fraud-cases.md#blind-return-after-a-fully-returned-receipt), [Declined purchase-history check followed by a no-receipt return](../fraud-cases.md#declined-purchase-history-check-followed-by-a-no-receipt-return), [No-receipt credit applied to a new sale](../fraud-cases.md#no-receipt-credit-applied-to-a-new-sale), [No-receipt refunds on newly created customers](../fraud-cases.md#no-receipt-refunds-on-newly-created-customers), and [No-receipt returns of the same item at different stores](../fraud-cases.md#no-receipt-returns-of-the-same-item-at-different-stores).
 

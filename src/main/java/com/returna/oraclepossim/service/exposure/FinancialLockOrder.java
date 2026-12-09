@@ -17,13 +17,16 @@ import java.util.TreeSet;
 /**
  * Lock order for every exposure mutation, settlement decision, and customer association:
  * every customer row that the operation will read or write, in ascending id order, then the
- * employees involved, in ascending id order, then the original sale, then the return.
- * Anonymous returns skip the customer lock and are never gathered into one customer bucket.
+ * employees involved, in ascending id order, then the original sale when this return has one,
+ * then the return. A blind return has no sale, so the sale lock is skipped and the return is
+ * still last. Anonymous receipt returns skip the customer lock and are never gathered into one
+ * customer bucket. A blind return always has a customer, and that customer is locked.
  *
  * <p>The purchaser copied onto the return, the sale's customer, and the returning customer are
  * locked together when they differ. A proposed returning customer is locked in that same pass.
  * While persistent restrictions are off, item edits keep the narrower order: sale, then the
- * return. They do not take a customer lock. Customer association always uses this full order.
+ * return. A blind return has no sale, so that edit locks only the return. They do not take a
+ * customer lock. Customer association always uses this full order.
  * While restrictions are enforced, item edits and return creation take this same subject order
  * before the sale, so a restriction write and a later edit cannot pass each other. Employees
  * are always locked by ascending id, which keeps a second employee (the actor, when that is
@@ -70,15 +73,18 @@ public class FinancialLockOrder {
         if (preview.getType() != TransactionType.RETURN) {
             throw new ReturnNotFoundException(returnId);
         }
-        if (preview.getOriginalTransaction() == null || preview.getOriginalTransaction().getId() == null) {
-            throw new ReturnCompletionException("Return is not linked to an original sale");
-        }
         if (preview.getEmployee() == null || preview.getEmployee().getId() == null) {
             throw new ReturnCompletionException("Return has no employee");
         }
+        boolean blind = preview.isBlind();
+        if (!blind && (preview.getOriginalTransaction() == null || preview.getOriginalTransaction().getId() == null)) {
+            throw new ReturnCompletionException("Return is not linked to an original sale");
+        }
         Long purchaserId = customerId(preview.getCustomer());
         Long returningId = customerId(preview.getReturningCustomer());
-        Long saleCustomerId = customerId(preview.getOriginalTransaction().getCustomer());
+        Long saleCustomerId = preview.getOriginalTransaction() == null
+                ? null
+                : customerId(preview.getOriginalTransaction().getCustomer());
         Long[] customerIds = new Long[(additionalCustomerIds == null ? 0 : additionalCustomerIds.length) + 3];
         customerIds[0] = purchaserId;
         customerIds[1] = returningId;
@@ -88,8 +94,10 @@ public class FinancialLockOrder {
         }
         lockCustomers(customerIds);
         lockEmployees(preview.getEmployee().getId(), actorEmployeeId);
-        transactions.findLockedById(preview.getOriginalTransaction().getId())
-                .orElseThrow(() -> new ReturnNotFoundException(returnId));
+        if (!blind) {
+            transactions.findLockedById(preview.getOriginalTransaction().getId())
+                    .orElseThrow(() -> new ReturnNotFoundException(returnId));
+        }
         RetailTransaction locked = transactions.findLockedById(returnId)
                 .orElseThrow(() -> new ReturnNotFoundException(returnId));
         entityManager.refresh(locked);

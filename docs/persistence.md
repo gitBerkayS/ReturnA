@@ -117,13 +117,15 @@ Names and constraints below are the JPA mappings. Hibernate may add foreign-key 
 | `store_id`, `register_id`, `business_date`, `occurred_at` | Copied from the sale onto a return. `occurred_at` on a return is the instant the return was opened. |
 | `settled_at` | Set when a refund settles. Null on a sale and on an unsettled return. Exposure does not invent one. |
 | `employee_id` | Required. The employee who opened the return, not the manager who later decides it. |
-| `customer_id` | Nullable. Purchaser copied from the sale when the return is opened. The return API cannot change it. Exposure, behaviour, history, and the activity-event customer use this column. |
-| `returning_customer_id` | Nullable FK to `customers`. Null until a cashier associates one. Not an exposure or scoring subject. |
-| `original_transaction_id` | The sale, for a return |
+| `customer_id` | Nullable. On a receipt return, the purchaser copied from the sale. On a blind return, the identified customer. The return API cannot change it. Exposure, behaviour, history, and the activity-event customer use this column. |
+| `returning_customer_id` | Nullable FK to `customers`. On a receipt return, null until a cashier associates one and not an exposure subject. On a blind return, the same customer as `customer_id`. |
+| `original_transaction_id` | The sale, for a receipt return. Null on a blind return. |
+| `return_basis` | Nullable enum `RECEIPT` or `BLIND`. Null on an older row means receipt. |
+| `purchase_verification` | Nullable enum `VERIFIED` or `UNAVAILABLE`. Null on an older receipt row means verified. |
 
 Unique constraint `uk_receipt_store_register_date` on (`receipt_number`, `store_id`, `register_id`, `business_date`). The dev loader uses that key so a second insert in the same process does not duplicate a sale. Returns leave `receipt_number` null.
 
-`retail_transaction_lines`: PK `id`. FK `transaction_id`, `product_id`. Optional FK `original_sale_line_id`. `quantity` and `actual_unit_price` are `decimal(19,4)`. `reason` (255) and `condition` (64) are strings, not database enums.
+`retail_transaction_lines`: PK `id`. FK `transaction_id`, `product_id`. Optional FK `original_sale_line_id`. `quantity` and `actual_unit_price` are `decimal(19,4)`. Optional `price_source` (`ORIGINAL_PURCHASE` or `CATALOGUE_REFERENCE`) records where that unit price came from. `reason` (255) and `condition` (64) are strings, not database enums.
 
 `tender_lines`: PK `id`. FK `transaction_id`. `type` (32), `amount` `decimal(19,4)`. The service keeps one tender on a return. The schema does not enforce that.
 

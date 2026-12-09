@@ -81,7 +81,8 @@ public class RefundDecisionService {
                 route.decision(),
                 projection.exceeds(),
                 mode,
-                behaviour == null ? null : behaviour.recommendation()));
+                behaviour == null ? null : behaviour.recommendation()),
+                returnTx.isBlind());
         if (restrictionPolicy.enabled()) {
             Employee actor = currentEmployee.require();
             List<Trigger> triggers = RestrictionPolicyEngine.triggers(

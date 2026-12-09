@@ -8,7 +8,7 @@ The return status machine and the restriction state machine are different rows. 
 
 ```mermaid
 stateDiagram-v2
-    [*] --> IN_PROGRESS: POST /returns
+    [*] --> IN_PROGRESS: POST /returns receipt or blind
     IN_PROGRESS --> READY_FOR_TENDER: first item added
     READY_FOR_TENDER --> IN_PROGRESS: last item removed
     READY_FOR_TENDER --> PENDING_AUTHORIZATION: complete prepares
@@ -21,7 +21,7 @@ stateDiagram-v2
     PENDING_MANAGER --> DENIED: manager DENY
 ```
 
-Item edits and returning-customer association are allowed in `IN_PROGRESS` and `READY_FOR_TENDER`. Association also requires that this return has no `RESERVED` exposure row. Tender selection is allowed only in `READY_FOR_TENDER`. `complete` is accepted from `READY_FOR_TENDER` and, as a retry, from `PENDING_AUTHORIZATION`. `POST /api/v1/returns/{returnId}/cancel` exists and returns `501`. It is not the recovery path.
+Item edits and returning-customer association are allowed in `IN_PROGRESS` and `READY_FOR_TENDER`. Association also requires that this return has no `RESERVED` exposure row. On a blind return the customer is fixed at create. Tender selection is allowed only in `READY_FOR_TENDER`. A blind return accepts only `STORE_CREDIT`. `complete` is accepted from `READY_FOR_TENDER` and, as a retry, from `PENDING_AUTHORIZATION`. A blind return that is not route-denied is held for manager review. `POST /api/v1/returns/{returnId}/cancel` exists and returns `501`. It is not the recovery path.
 
 A later `complete` of `PENDING_MANAGER` does not run the route. `RestrictionGuard` runs first. If a restriction blocks the amount, the response is `409` with `code` `SCOPE_RESTRICTED`. If the scope does not block and a stop-loss snapshot exists, the response is `409` with `code` `STOP_LOSS`. Otherwise the response is `409` with message `Return is waiting for manager review`.
 

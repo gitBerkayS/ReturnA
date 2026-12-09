@@ -32,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Service
@@ -123,8 +124,16 @@ public class ManagerReviewService {
                 "APPROVE".equals(decision) ? ActivityOutcome.APPROVED : ActivityOutcome.DENIED,
                 null,
                 "return:" + returnId + ":manager",
-                ActivityEvidence.json(Map.of("decision", decision))));
+                ActivityEvidence.json(managerEvidence(returnTx, decision))));
         return mapper.toResponse(transactions.save(returnTx));
+    }
+
+    private static Map<String, Object> managerEvidence(RetailTransaction returnTx, String decision) {
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("decision", decision);
+        evidence.put("returnBasis", returnTx.getReturnBasis().name());
+        evidence.put("purchaseVerification", returnTx.getPurchaseVerification().name());
+        return evidence;
     }
 
     private static String requireDecision(ManagerDecisionRequest request) {

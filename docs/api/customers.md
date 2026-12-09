@@ -91,7 +91,7 @@ Order is business date descending, sale id descending, line id ascending.
 | `sku` | string | Product SKU. |
 | `description` | string | Product description. |
 | `quantity` | number | Purchased quantity, scale 4. |
-| `actualUnitPrice` | number | Unit price paid, scale 4. Not the current catalog price. |
+| `actualUnitPrice` | number | Unit price paid, scale 4. Not the current catalog price. Blind returns do not appear here. |
 | `returnedQuantity` | number | Quantity on `COMPLETED` returns for this line, scale 4. |
 | `reservedQuantity` | number | Quantity on returns whose exposure row is `RESERVED`, scale 4. |
 | `pendingQuantity` | number | Quantity on returns that are not completed, denied, or cancelled, and are not `RESERVED`, scale 4. |
@@ -184,6 +184,6 @@ Exposure, behavioural history, and the refund decision's customer id use the pur
 
 - They do not create or edit a customer.
 - They do not attach a customer. Association is [`PATCH /api/v1/returns/{returnId}`](returns.md#patch-apiv1returnsreturnid), and only for an existing customer.
-- They do not open a blind return, change a price, or apply a discount.
+- They do not open a return, change a price, or apply a discount. A blind return is opened through [Returns](returns.md#blind-return) after an existing customer id is known.
 - They do not clear a restriction. A restricted customer can be found, and a later return for that customer is still refused while enforcement is on.
 - They do not decide wardrobing, a no-receipt return, or any other fraud case. The history is the sale and return rows. The decision remains the existing refund path.

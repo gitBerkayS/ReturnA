@@ -51,6 +51,23 @@ class AuthorizationOverrideTest {
     }
 
     @Test
+    void aBlindReturnReviewIsNotWaivedByAGrant() {
+        Verdict held = new Verdict(
+                AuthorizationDecision.MANAGER_REVIEW,
+                DecisionReasons.STOP_LOSS,
+                List.of(DecisionReasons.ROUTE_APPROVE, DecisionReasons.STOP_LOSS,
+                        DecisionReasons.BEHAVIOUR_SHADOW, DecisionReasons.BLIND_RETURN_REVIEW),
+                true,
+                DecisionReasons.PRIORITY_STANDARD);
+
+        Verdict unchanged = AuthorizationOverride.apply(AuthorizationDecision.APPROVE, held, true, true);
+
+        assertEquals(AuthorizationDecision.MANAGER_REVIEW, unchanged.outcome());
+        assertEquals(DecisionReasons.STOP_LOSS, unchanged.governingReason());
+        assertTrue(unchanged.reasonCodes().contains(DecisionReasons.BLIND_RETURN_REVIEW));
+    }
+
+    @Test
     void anUncoveredBehaviourHoldStaysAHold() {
         Verdict held = new Verdict(
                 AuthorizationDecision.MANAGER_REVIEW,

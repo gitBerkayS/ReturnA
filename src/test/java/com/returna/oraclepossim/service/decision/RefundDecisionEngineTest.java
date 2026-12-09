@@ -55,6 +55,30 @@ class RefundDecisionEngineTest {
     }
 
     @Test
+    void aBlindReturnIsHeldWithoutChangingAReceiptApproval() {
+        Verdict held = RefundDecisionEngine.decide(new Facts(
+                AuthorizationDecision.APPROVE, false, BehaviourEnforcementMode.SHADOW, null), true);
+        assertEquals(AuthorizationDecision.MANAGER_REVIEW, held.outcome());
+        assertEquals(DecisionReasons.BLIND_RETURN_REVIEW, held.governingReason());
+        assertEquals(DecisionReasons.PRIORITY_STANDARD, held.reviewPriority());
+        assertTrue(held.reasonCodes().contains(DecisionReasons.ROUTE_APPROVE));
+        assertTrue(held.reasonCodes().contains(DecisionReasons.EXPOSURE_WITHIN_LIMIT));
+        assertTrue(held.reasonCodes().contains(DecisionReasons.BEHAVIOUR_SHADOW));
+        assertEquals(4, held.reasonCodes().size());
+
+        Verdict denied = RefundDecisionEngine.decide(new Facts(
+                AuthorizationDecision.DENY, false, BehaviourEnforcementMode.SHADOW, null), true);
+        assertEquals(AuthorizationDecision.DENY, denied.outcome());
+        assertEquals(DecisionReasons.ROUTE_DENY, denied.governingReason());
+        assertTrue(denied.reasonCodes().contains(DecisionReasons.BLIND_RETURN_REVIEW));
+
+        Verdict stopLoss = RefundDecisionEngine.decide(new Facts(
+                AuthorizationDecision.APPROVE, true, BehaviourEnforcementMode.SHADOW, null), true);
+        assertEquals(DecisionReasons.STOP_LOSS, stopLoss.governingReason());
+        assertTrue(stopLoss.reasonCodes().contains(DecisionReasons.BLIND_RETURN_REVIEW));
+    }
+
+    @Test
     void enforcedBehaviourRequiresARecommendation() {
         assertThrows(IllegalArgumentException.class, () -> RefundDecisionEngine.decide(new Facts(
                 AuthorizationDecision.APPROVE, false, BehaviourEnforcementMode.ENFORCE, null)));

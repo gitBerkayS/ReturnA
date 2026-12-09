@@ -65,7 +65,8 @@ public class ReturnMapper {
                 RefundCalculator.money(unitPrice),
                 RefundCalculator.lineAmount(line.getQuantity(), unitPrice),
                 line.getReason(),
-                line.getCondition());
+                line.getCondition(),
+                line.getPriceSource() == null ? null : line.getPriceSource().name());
     }
 
     public ReturnResponse toResponse(RetailTransaction returnTx) {
@@ -99,7 +100,9 @@ public class ReturnMapper {
                 assessment(returnTx.getId()),
                 review(returnTx.getId()),
                 enforcement.find(returnTx.getId()),
-                decision(returnTx.getId()));
+                decision(returnTx.getId()),
+                returnTx.getReturnBasis().name(),
+                returnTx.getPurchaseVerification().name());
     }
 
     public ReturnAuthorizationContext toContext(RetailTransaction returnTx, BigDecimal refundTotal) {

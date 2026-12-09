@@ -314,6 +314,14 @@ function setCountry(){
   if(code!==S.country){const before=S.country;S.country=code;S.form.state='';S.form.postal='';recordEvent('customer_search_country_changed',{before:before,after:code});addLog('UI','Country changed to '+COUNTRIES[code].name+'. '+COUNTRIES[code].stateLabel+' and '+COUNTRIES[code].postalLabel+' fields updated.');}
   go('custSearch');
 }
+// Blind returns only offer Store Credit in Connected mode. Backend still rejects other tenders.
+function tenderOptions(){
+  if(CONN()&&S.px&&S.px.basis==='BLIND'){
+    const i=TENDERS.indexOf('Store Credit');
+    return i<0?[]:[{name:'Store Credit',index:i}];
+  }
+  return TENDERS.map((name,index)=>({name,index}));
+}
 // Preselect the original tender when all return lines share the same one.
 function defaultTender(){
   if(CONN()&&S.px&&S.px.basis==='BLIND')return Math.max(0,TENDERS.indexOf('Store Credit'));
@@ -1142,9 +1150,11 @@ function build(){
   case 'tenderError':return {m:'alert',label:'Sale Tender',view:'modal',head:'Error',dim:true,
     body:'<div>A problem was found with credit card encryption.<div class="sm">Call the help desk at 1-800-555-0142.</div></div>',
     pkeys:[k('OK','Enter',()=>go('tenders'))],row:[]};
-  case 'tenders':return {m:'tender',label:'Sale Tender',view:'modal',head:c.total<0?'Refund Tender Options':'Sale Tender Options',sub:'Select an option below.',dim:true,list:true,
-    body:'<div class="opts">'+TENDERS.map((t,i)=>'<div class="opt'+(i===S.tIdx?' on':'')+'" data-ti="'+i+'"><span class="ic">'+t.charAt(0)+'</span>'+t+'<span class="n">'+(i+1)+'</span></div>').join('')+'</div>',
-    pkeys:[k('Back','Esc',()=>go(S.from)),k('Help','F1',NA),k('OK','Enter',pickTender)],row:[]};
+  case 'tenders':{
+    const opts=tenderOptions();
+    return {m:'tender',label:'Sale Tender',view:'modal',head:c.total<0?'Refund Tender Options':'Sale Tender Options',sub:'Select an option below.',dim:true,list:true,
+    body:'<div class="opts">'+opts.map((t,n)=>'<div class="opt'+(t.index===S.tIdx?' on':'')+'" data-ti="'+t.index+'"><span class="ic">'+t.name.charAt(0)+'</span>'+esc(t.name)+'<span class="n">'+(n+1)+'</span></div>').join('')+'</div>',
+    pkeys:[k('Back','Esc',()=>go(S.from)),k('Help','F1',NA),k('OK','Enter',pickTender)],row:[]};}
   case 'cash':{
     const q=[];const add=v=>{v=r2(v);if(v>0&&q.indexOf(v)<0)q.push(v);};
     if(c.total>0){add(c.total);add(Math.ceil(c.total));add(Math.ceil(c.total/5)*5);add(Math.ceil(c.total/10)*10);add(Math.ceil(c.total/50)*50);add(Math.ceil(c.total/100)*100);q.sort((a,b)=>a-b);}
@@ -1248,7 +1258,11 @@ function renderSide(){
   if(sc==='retScan')step=S.cart.some(l=>l.type==='return')?12:7;
   if(sc==='sale')step=S.cart.some(l=>l.type==='return')?12:3;
   let nt=(CFG&&CFG.isConnected()&&CONNECTED_NOW[sc])||NOW[sc]||'';
-  if(sc==='tenders'){const dt=defaultTender();if(dt>0)nt='The original sale was paid by card, so '+TENDERS[dt]+' is pre-selected. Press OK to try it, or choose Cash.';}
+  if(sc==='tenders'){
+    const dt=defaultTender();
+    if(CONN()&&S.px&&S.px.basis==='BLIND')nt='A blind return can only be Store Credit. Press OK to send it to PosSim for manager review.';
+    else if(dt>0)nt='The original sale was paid by card, so '+TENDERS[dt]+' is pre-selected. Press OK to try it, or choose Cash.';
+  }
   $('#now').innerHTML='<b>Do this now</b>'+esc(nt);
   const chipBtn=(n,label)=>'<button type="button" class="chip" data-fill="'+esc(n)+'">'+esc(n)+' '+esc(label)+'</button>';
   const chips=sc==='sale'?'<span style="font-size:13px;color:var(--muted);align-self:center">Fill the scan field:</span>'+Object.keys(ITEMS).map(n=>chipBtn(n,ITEMS[n].name)).join(''):(sc==='retScan'&&allows('blindReturn')?(CONN()?'<span style="font-size:13px;color:var(--muted);align-self:center">Catalogue SKUs. PosSim sets the price:</span>'+CATALOGUE_SKUS.map(x=>chipBtn(x[0],x[1])).join(''):'<span style="font-size:13px;color:var(--muted);align-self:center">Fill the scan field:</span>'+Object.keys(ITEMS).map(n=>chipBtn(n,ITEMS[n].name)).join('')):'');
@@ -1338,7 +1352,10 @@ document.addEventListener('keydown',e=>{
   else if(!typing&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
     const u=e.key.toUpperCase();
     if(u==='Y'||u==='N')hot=u;
-    else if(S.screen==='tenders'&&/^[1-9]$/.test(e.key)&&+e.key<=TENDERS.length){recordEvent('ui_shortcut_activated',{key:e.key,action:'select_tender_option',optionIndex:+e.key-1});S.tIdx=+e.key-1;render();return;}
+    else if(S.screen==='tenders'&&/^[1-9]$/.test(e.key)){
+      const opts=tenderOptions();
+      if(+e.key<=opts.length){recordEvent('ui_shortcut_activated',{key:e.key,action:'select_tender_option',optionIndex:+e.key-1});S.tIdx=opts[+e.key-1].index;render();return;}
+    }
   }
   if(!hot)return;
   if(hot==='Enter'){

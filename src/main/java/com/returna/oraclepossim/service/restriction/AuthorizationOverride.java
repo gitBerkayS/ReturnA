@@ -9,8 +9,8 @@ import java.util.List;
 
 /**
  * A live grant may settle a route approval that the engine would hold for a condition the grant
- * already covers. It does not turn a route denial or a route manager review into an approval,
- * and it does not remove the original reason codes.
+ * already covers. It does not turn a route denial, a route manager review, or a blind-return
+ * review into an approval, and it does not remove the original reason codes.
  */
 public final class AuthorizationOverride {
 
@@ -24,6 +24,9 @@ public final class AuthorizationOverride {
             return verdict;
         }
         if (DecisionReasons.ROUTE_MANAGER_REVIEW.equals(verdict.governingReason())) {
+            return verdict;
+        }
+        if (verdict.reasonCodes().contains(DecisionReasons.BLIND_RETURN_REVIEW)) {
             return verdict;
         }
         boolean exposureHold = verdict.reasonCodes().contains(DecisionReasons.STOP_LOSS);
