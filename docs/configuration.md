@@ -17,36 +17,64 @@ POS settings are in `src/main/resources/application.properties`. Agent settings 
 | `possim.tender.authorization-route` | `local` | `local` or `returna`. See [Architecture](architecture.md). |
 | `possim.returna.base-url` | `http://localhost:8081` | Agent origin. A trailing slash is removed. |
 | `possim.returna.read-timeout` | `2s` | Connect timeout and read timeout for the agent call. |
+| `possim.returna.shared-secret` | empty | Required when the route is `returna`. Sent as `X-Returna-Token`. Empty is valid for the `local` route. Startup fails if the route is `returna` and this is blank. |
+| `possim.durability.allow-ephemeral-enforcement` | `false` | When `false`, `behaviour.enforcement=enforce` or `restriction.enforcement=enforce` refuses to start on `jdbc:h2:mem`. The test profile sets it `true`. A pilot uses the durable profile instead. |
+| `spring.h2.console.settings.web-allow-others` | `false` | Must stay `false`. Startup fails if it is `true`. The console is localhost-only and requires an employee session. |
 | `possim.currency` | `CAD` | `currency` on return responses, exposure reservations, and the agent request. |
 | `possim.exposure.policy-version` | `returna-exposure-v1` | Stamped on a reservation when it is claimed. Bump it when a ceiling changes. |
 | `possim.exposure.customer-limit` | `1000.00` | Automatic customer ceiling for a rolling 24 hours. An equal total may settle. |
 | `possim.exposure.employee-limit` | `2000.00` | Automatic employee ceiling for the calendar day. An equal total may settle. |
 | `possim.exposure.zone` | empty | Zone for the employee exposure day. Empty uses the JVM default zone, which is also what the v1 cashier-day count uses. |
+| `possim.behaviour.policy-version` | `returna-behaviour-v1.1` | Stamped on each behavioural evaluation. Bump it when a weight or threshold changes. |
+| `possim.behaviour.enforcement` | `shadow` | `shadow` stores the behavioural score after settlement and does not change it. `enforce` scores the candidate inside the settlement transaction and can hold that return. Any other value prevents startup. |
+| `possim.restriction.policy-version` | `returna-restriction-v1` | Stamped on a restriction when it is created. Bump it when the trigger rules change. |
+| `possim.restriction.enforcement` | `off` | `off` stores nothing and blocks nothing. `enforce` records a qualifying customer or employee restriction and refuses later risk-bearing work on that scope. A behavioural restriction also requires `possim.behaviour.enforcement=enforce`. Stop-loss can still restrict while behaviour is `shadow`. Any other value prevents startup. See [Restrictions](restrictions.md). |
+| `possim.restriction.authorization-ttl` | `PT30M` | How long one scope grant lasts. The server writes the timestamps. This does not change a score or a ceiling. |
+| `possim.restriction.authorization-max-amount` | `2000.00` | The most one grant may allow. It is not added to either exposure ceiling. |
 
 These ceilings are simulator defaults. They are not measured fraud thresholds. Exposure is independent of the v1 behaviour score.
 
 ### Durable database
 
-The default datasource is in-memory H2. It does not keep reservations or settlements across a process restart. A file-backed profile is provided for that:
+The default datasource is in-memory H2. It does not keep reservations, restrictions, or settlements across a process restart. That is acceptable for the shipped shadow and off switches. Turning either enforcement switch on against `jdbc:h2:mem` prevents startup unless `possim.durability.allow-ephemeral-enforcement=true`. A file-backed profile is provided for a run that must keep those rows:
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.profiles.active=dev,durable"
 ```
 
-`application-durable.properties` points JDBC at `./data/possim`. The dev profile still loads the sample employees, products, and sales. `./data/` is local runtime state.
+`application-durable.properties` points JDBC at `./data/possim`. The dev profile still loads the sample employees, products, and sales. `./data/` is local runtime state. This profile does not change behaviour or restriction enforcement.
+
+### Demonstration profile
+
+`application-demo.properties` is a separate file database and turns both enforcement switches on. It is not active unless the profile is selected, and it does not change `application.properties`.
+
+```bash
+./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.profiles.active=dev,demo"
+```
+
+| Setting | Demo value |
+| --- | --- |
+| Datasource | `jdbc:h2:file:./data/demo-possim` |
+| `possim.behaviour.enforcement` | `enforce` |
+| `possim.restriction.enforcement` | `enforce` |
+| `possim.exposure.zone` | `UTC` |
+
+`dev` still loads the sample employees, products, and sales. The file is not `./data/possim`, so a durable run and a demo run do not share rows. Delete `./data/demo-possim.*` before a later demo if the seed sales must be inserted again. Behaviour windows and the employee exposure day use `UTC` in this profile only. The Returna agent's cashier-day count still uses the JVM default zone, because that snapshot is built apart from `possim.exposure.zone`.
+
+The authorization route stays `local` unless the command line also sets `returna`. Enforcement on this file is accepted by startup. The same flags on `jdbc:h2:mem` are refused.
 
 The server port is Spring Boot's default, `8080`, unless `server.port` is set.
 
-Start the POS on the Returna route:
+Start the POS on the Returna route. The secret is chosen for that run and is not a shipped credential:
 
 ```bash
-./mvnw spring-boot:run -Dspring-boot.run.arguments="--possim.tender.authorization-route=returna"
+./mvnw spring-boot:run -Dspring-boot.run.arguments="--possim.tender.authorization-route=returna --possim.returna.shared-secret=change-me"
 ```
 
-The agent process:
+The agent process uses the same value:
 
 ```bash
-./mvnw -f returna-agent/pom.xml spring-boot:run
+./mvnw -f returna-agent/pom.xml spring-boot:run -Dspring-boot.run.arguments="--returna.shared-secret=change-me"
 ```
 
 ## Returna agent
@@ -54,6 +82,7 @@ The agent process:
 | Property | Default | Effect |
 | --- | --- | --- |
 | `server.port` | `8081` | Agent listen port. |
+| `returna.shared-secret` | empty | Required. The process does not start while this is blank. It must equal `possim.returna.shared-secret`. |
 | `returna.policy.cashier-returns-today` | `5` | `CASHIER_VELOCITY` fires when `history.cashierCompletedReturnsToday` reaches this value. |
 
 The agent does not set `spring.web.error.include-message`. Its `400` body omits `message`.

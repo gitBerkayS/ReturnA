@@ -1,0 +1,195 @@
+# Frontend integration contract
+
+Base URL: `http://localhost:8080/api/v1`
+
+This is the sequence a client follows, and the bodies it branches on. Field tables for each route stay in the linked pages. Shipped defaults are behaviour `shadow` and restrictions `off`. With those defaults the client does not receive `SCOPE_RESTRICTED`, and a behavioural score does not hold the return. Stop-loss holds still happen when a ceiling is crossed. The [demo profile](../configuration.md#demonstration-profile) turns both enforcement switches on against an isolated file database.
+
+Session, CSRF, and login are in [Authentication](authentication.md).
+
+## What a successful call is
+
+`complete` and a manager decision return HTTP `200` for a settled refund, a denial, and a hold. Settlement is `status` `COMPLETED`. A hold is `status` `PENDING_MANAGER`. A denial is `status` `DENIED`. Do not treat HTTP `200` as money moved.
+
+`POST /api/v1/returns` is `201` with `status` `IN_PROGRESS`. That return is not a refund.
+
+## Cashier sequence
+
+1. `GET /api/v1/auth/csrf`, then `POST /api/v1/auth/login`. Keep the session cookie and send `X-XSRF-TOKEN` on every unsafe method.
+2. `GET /api/v1/transactions?receiptNumber=...` and open `POST /api/v1/returns` with `originalTransactionId`. The client does not send a price or a total.
+3. Add, update, or remove items while `status` is `IN_PROGRESS` or `READY_FOR_TENDER`. The first item moves the return to `READY_FOR_TENDER`. Removing the last item moves it back to `IN_PROGRESS` and deletes the tender.
+4. `PUT /api/v1/returns/{returnId}/tender` with `tenderType` `CASH`, `ORIGINAL_CARD`, or `STORE_CREDIT`. Do not send `amount`.
+5. `POST /api/v1/returns/{returnId}/complete` with an empty body.
+6. Branch on the [result](#reading-complete).
+
+A return the client reads during `complete` can be `PENDING_AUTHORIZATION`. That status means the route has not been applied yet, or a later apply left it there. Call `complete` again. It is not a hold and it is not a settlement.
+
+## Reading `complete`
+
+| Result | What the client does |
+| --- | --- |
+| `200`, `status` `COMPLETED` | Refund settled. `decision.outcome` is `APPROVE` when a decision row was stored. |
+| `200`, `status` `DENIED` | Not paid. The reservation is released. A route `DENY` stays a denial. |
+| `200`, `status` `PENDING_MANAGER` | Hold. The reservation stays `RESERVED`. Show it as waiting for a manager. Read `decision` and `enforcement`. |
+| `409` [`SCOPE_RESTRICTED`](#scope-restricted) | The operation did not run. Do not retry it until a manager changes that scope. |
+| `409` [`STOP_LOSS`](errors.md#stop-loss) | This return is already held for exposure. The body includes `code` and `enforcement`. Open the manager queue. Do not call `complete` again. |
+| `409`, Spring envelope, message `Return is waiting for manager review` | Already held, and the hold is not the stop-loss envelope. Same queue. No `code`. |
+| `409`, body is only `message` | Optimistic lock. Load the return and retry the edit. |
+| `500` with a [code](#operational-failures) | The return is still `PENDING_AUTHORIZATION` and the reservation stays `RESERVED`. `complete` can be retried. A manager can [recover](#abandoned-authorization) it instead. |
+
+`decision` is the backend settlement outcome. `assessment` is the authorization route's own score. The `local` route leaves `assessment` null. A later manager decision does not change `assessment.decision`. `enforcement` is present when a ceiling stopped automatic settlement, and null when the hold is only behavioural or only the route. `decision.reviewPriority` is `HIGH` or `STANDARD` on a hold, and null otherwise.
+
+Reason codes on `decision.reasonCodes` include `ROUTE_APPROVE`, `ROUTE_MANAGER_REVIEW`, `ROUTE_DENY`, `STOP_LOSS`, `EXPOSURE_WITHIN_LIMIT`, `BEHAVIOUR_NORMAL`, `BEHAVIOUR_ELEVATED`, `BEHAVIOUR_MANAGER_APPROVAL_RECOMMENDED`, `BEHAVIOUR_HIGH_PRIORITY_REVIEW`, `BEHAVIOUR_SHADOW`, `SCOPE_RESTRICTED`, and `AUTHORIZATION_WITHIN_GRANT`. `governingReason` is the one that set `outcome`. The others stay in the list.
+
+In shadow mode `behaviourApplied` is false, the score fields are null, and `reasonCodes` contains `BEHAVIOUR_SHADOW`. The score is stored after settlement and is not on this object. In enforce mode, `MANAGER_APPROVAL_RECOMMENDED` and `HIGH_PRIORITY_REVIEW` hold the current return. `NORMAL` and `ELEVATED` do not.
+
+## Manager holds
+
+A hold is one return. It is not a restriction on the customer or the employee.
+
+`GET /api/v1/returns?status=PENDING_MANAGER` lists holds for a `MANAGER`, sorted by `returnId`. Any other status filter is `400`.
+
+`POST /api/v1/returns/{returnId}/manager-decisions` with `{ "decision": "APPROVE", "note": "..." }` or `DENY`. `note` is optional. Trimmed empty is stored as null. Longer than 1000 characters after trim is `400`.
+
+| Decision | Effect |
+| --- | --- |
+| `APPROVE` | Settles this return only when items, tender, total, and quantity still pass, and every applicable scope is clear or covered by a live grant. Sets `COMPLETED`. Does not clear a restriction and does not raise a ceiling. |
+| `DENY` | Sets `DENIED` and releases this return's reservation. Does not clear a restriction. Does not recheck quantity. |
+
+The manager who opened the return cannot `APPROVE` it (`409`, `A manager cannot approve a return they opened`). That manager can `DENY` it. A second decision is `409`. Approving the hold is not [authorizing the scope](#authorization-grants). If a scope blocks the approval, the response is `409` `SCOPE_RESTRICTED`, the return stays `PENDING_MANAGER`, and the reservation stays `RESERVED`.
+
+Messages for the other conflicts are in [Manager review](manager-review.md).
+
+## Persistent restrictions
+
+A restriction is one row for one customer or one employee. It survives a restart on a file database. A lower later score does not clear it. Login does not clear it. A missing customer does not restrict the employee.
+
+While enforcement is off, none of these calls return `SCOPE_RESTRICTED`.
+
+While enforcement is on, these calls return `409` when the return's customer, the employee who opened it, or the signed-in employee is blocked: create, add, update, or remove an item, select a tender, `complete` of a `READY_FOR_TENDER` return, a later `complete` of a `PENDING_MANAGER` return, and manager `APPROVE`. The first hit is reported, customer before employees. Reads, login, manager `DENY`, and the `501` stubs are not blocked.
+
+A live grant that still has remaining amount allows edits. Edits do not consume the grant. Settlement does, by the full refund total.
+
+### `SCOPE_RESTRICTED`
+
+```json
+{
+  "status": 409,
+  "code": "SCOPE_RESTRICTED",
+  "message": "Manager approval is required before this operation can continue",
+  "managerApprovalRequired": true,
+  "retryable": false,
+  "scope": "CUSTOMER",
+  "state": "ACTIVE",
+  "restrictionId": 9
+}
+```
+
+`scope` is `CUSTOMER` or `EMPLOYEE`. `state` is `ACTIVE`, or `AUTHORIZED` when a grant exists but is expired, exhausted, or smaller than the refund. `restrictionId` is present for a manager and omitted for a cashier. Scores and exposure amounts are not in this body. `retryable` is false.
+
+`complete` that is allowed to start and is then held is still HTTP `200` with `PENDING_MANAGER`. That includes a restriction created by the decision. The `409` above is the refusal that happens before the operation runs.
+
+## Reading a scope
+
+`GET /api/v1/restrictions?scope=CUSTOMER&subjectId=4` and `GET /api/v1/restrictions/{restrictionId}` require `MANAGER`. A cashier receives `403`. A missing or unknown scope is `400`.
+
+No row:
+
+```json
+{
+  "restricted": false,
+  "scope": "CUSTOMER",
+  "subjectId": 4,
+  "managerApprovalRequired": false,
+  "retryable": true,
+  "canProceed": true
+}
+```
+
+A row adds `restrictionId`, `state`, `reason`, `policyVersion`, `createdAt`, `cycle`, and `actionSequence`. `restricted` and `managerApprovalRequired` are true when the scope currently blocks. `canProceed` is true when there is no row, or when the grant is unexpired and still has some remaining amount. It does not mean a particular refund will settle. A refund larger than `remainingAmount` is still `SCOPE_RESTRICTED`.
+
+`reason` is the current cycle: `BEHAVIOUR_MANAGER_THRESHOLD`, `BEHAVIOUR_HIGH_PRIORITY`, `STOP_LOSS`, or `BEHAVIOUR_AND_STOP_LOSS`. A live grant also returns `decision`, `authorizedAmount`, `remainingAmount`, `authorizedAt`, `expiresAt`, `authorizedBy`, and `justification`.
+
+## Restriction cycles
+
+`cycle` starts at 1. While the cycle is `ACTIVE`, a later qualification does not open a second row and does not advance the cycle. After the cycle is `AUTHORIZED`, a new reason the grant does not cover sets the same row back to `ACTIVE`, increments `cycle`, and clears the grant fields. The first-cycle evidence stays on the row. The client must read `cycle` again after that.
+
+`actionSequence` starts at 0. A grant, a maintain, and each settlement that consumes the grant increment it by one. Reactivation changes `cycle` and clears the grant. It does not by itself increment `actionSequence`. Send the `actionSequence` from the latest read. After any `409` that says the cycle or the sequence is stale, read the scope again and send the new values.
+
+## Authorization grants
+
+`POST /api/v1/restrictions/{restrictionId}/decisions` requires `MANAGER` and CSRF. The signed-in manager is the authorizer. An employee id in the body is ignored. A manager cannot authorize their own employee restriction. A customer id that equals the manager's id is not that case.
+
+```json
+{
+  "decision": "AUTHORIZE",
+  "scope": "CUSTOMER",
+  "subjectId": 4,
+  "cycle": 1,
+  "actionSequence": 0,
+  "justification": "Known customer, one more refund",
+  "authorizedAmount": 150.00
+}
+```
+
+`AUTHORIZE` requires `authorizedAmount`, greater than zero and at most `possim.restriction.authorization-max-amount` (default `2000.00`). That cap is not added to either exposure ceiling. The server sets `authorizedAt` and `expiresAt` from `possim.restriction.authorization-ttl` (default 30 minutes). `MAINTAIN` rejects an amount, sets the state back to `ACTIVE`, and clears the grant fields. History is kept.
+
+Justification is required, at most 1000 characters after trim. A value that trims to empty is `400` with `A justification is required`. A value that does not fit the stored event after JSON escaping is `400` with `Justification is too long to record`. The row is unchanged.
+
+The decision locks that subject only. It does not settle a held return. After a successful grant, the cashier or a manager still has to `complete` or `APPROVE` the return. Settlement consumes the grant when the route is `APPROVE` and the grant covers the restriction reason and the refund total.
+
+A grant covers:
+
+| Grant reason | Covers |
+| --- | --- |
+| the same reason | itself |
+| `BEHAVIOUR_AND_STOP_LOSS` | `STOP_LOSS`, `BEHAVIOUR_MANAGER_THRESHOLD`, `BEHAVIOUR_HIGH_PRIORITY` |
+| `BEHAVIOUR_HIGH_PRIORITY` | `BEHAVIOUR_MANAGER_THRESHOLD` |
+
+Stop-loss does not cover behaviour. A manager-line grant does not cover high priority or a combined reason. A grant does not cover a route `DENY`, a route `MANAGER_REVIEW`, another subject's row, or a transaction-level step-up that qualified no subject.
+
+One live grant does not take a second amount. The same request that created the current grant can be retried and returns the current row. It does not add capacity. Any other decision while the grant is still usable is `409` with `This restriction cycle already has an authorization`. After the grant expires or the remaining amount is zero, a request that names the current `actionSequence` replaces the remaining amount on the same cycle. It does not add to the old amount. The request that created the exhausted grant does not create another one.
+
+Conflict and validation bodies use `status`, `error`, `message`, and `path`. Messages include `Authorization decision is required`, `Authorization decision must be AUTHORIZE or MAINTAIN`, `Restriction scope, subject, and cycle are required`, `Restriction scope must be CUSTOMER or EMPLOYEE`, `The restriction action sequence is required`, `The restriction cycle is no longer current`, `The restriction has changed since this decision was read`, `The restriction does not match the requested scope`, `A manager cannot authorize their own employee restriction`, `Authorized amount is required`, `Authorized amount must be greater than zero`, `Authorized amount exceeds the per-cycle limit`, and `MAINTAIN does not grant an amount`. An unknown restriction is `404`.
+
+## Abandoned authorization
+
+`POST /api/v1/returns/{returnId}/authorization-recovery` requires `MANAGER` and CSRF. It applies only to `PENDING_AUTHORIZATION`.
+
+```json
+{ "justification": "The route did not return" }
+```
+
+The same 1000-character justification rule applies. A value that does not fit the activity evidence after JSON escaping is `400` with `Justification is too long to record`, and the reservation stays reserved.
+
+Success is `200` and the return, now `CANCELLED`, with the reservation `RELEASED`. A second call on that cancelled return returns the same return and does not append another event.
+
+| Status | Message |
+| --- | --- |
+| `409` | `A settled refund cannot be recovered` |
+| `409` | `A denied return cannot be recovered` |
+| `409` | `A held return is resolved by a manager decision` |
+| `409` | `Return is not waiting on authorization` |
+
+Recovery does not clear a restriction, does not settle a refund, and does not resolve `PENDING_MANAGER`. `POST /api/v1/returns/{returnId}/cancel` is still `501`. Use a manager `DENY` for a hold.
+
+`status` `APPROVED` is on the enum and no route assigns it. `CANCELLED` is assigned only by this recovery.
+
+## Operational failures
+
+HTTP `500`. The body is the application envelope plus `code`. The message is fixed. The underlying exception text is not included.
+
+| `code` | Message |
+| --- | --- |
+| `ROUTE_FAILED` | `Tender authorization is unavailable` |
+| `BEHAVIOUR_EVALUATION_FAILED` | `Behavioural evaluation is unavailable` |
+| `FINANCIAL_EVALUATION_FAILED` | `Financial evaluation is unavailable` |
+| `DECISION_PERSISTENCE_FAILED` | `The refund decision could not be stored` |
+| `RESTRICTION_PERSISTENCE_FAILED` | `The operational restriction could not be stored` |
+
+An agent timeout, a `401` from the agent, or a return id or version the POS cannot correlate is not this table. Those hold the return with `200` and `PENDING_MANAGER`. See [Architecture](../architecture.md#agent-failure).
+
+## Other statuses
+
+Anonymous callers receive an empty `401`. Authenticated `400`, `403`, `404`, and `409` envelopes are in [Errors](errors.md). A `501` stub has an empty body. Authentication and CSRF are enforced before the stub.
+
+Sale lookup requires an employee. The sale payload has receipt, store, register, lines, and the price paid. It does not include the customer, the employee, or the tender.

@@ -15,9 +15,9 @@ The engine's job is to limit loss and force an auditable manager decision when t
 
 ### What the system is
 
-**Verified.** PosSim is one Spring Boot service (port 8080, dev profile, in-memory H2 by default) plus an optional stateless agent (`returna-agent`, port 8081, no database, no authentication). The `durable` profile stores that database in `./data/possim`. Sales are not created through the API. The dev loader inserts three completed sales. A return is a `RETURN` row linked to one `COMPLETED` `SALE`. Store, register, business date, and customer are copied from that sale at creation. `occurredAt` on the return is `Instant.now()` at creation, not at completion. `settledAt` is set when the refund settles.
+**Verified.** PosSim is one Spring Boot service (port 8080, dev profile, in-memory H2 by default) plus an optional stateless agent (`returna-agent`, port 8081, no database). The agent requires `X-Returna-Token`. It has no employee session. The `durable` profile stores the POS database in `./data/possim`. The `demo` profile uses `./data/demo-possim` and turns behaviour and restriction enforcement on. Shipped defaults stay behaviour `shadow` and restrictions `off`. Sales are not created through the API. The dev loader inserts three completed sales. A return is a `RETURN` row linked to one `COMPLETED` `SALE`. Store, register, business date, and customer are copied from that sale at creation. `occurredAt` on the return is `Instant.now()` at creation, not at completion. `settledAt` is set when the refund settles.
 
-Roles are `CASHIER` and `MANAGER`. Any authenticated employee may open and complete a return. Only `MANAGER` may list `PENDING_MANAGER` returns or post a manager decision. The signed-in employee is stored on the return. There is no check that the manager is a different person from that employee.
+Roles are `CASHIER` and `MANAGER`. Any authenticated employee may open and complete a return. Only `MANAGER` may list `PENDING_MANAGER` returns, post a manager decision, read or decide a restriction, or recover `PENDING_AUTHORIZATION`. The signed-in employee is stored on the return. The manager who opened the return cannot `APPROVE` it. That manager can `DENY` it. A manager cannot authorize their own employee restriction.
 
 The client cannot submit a unit price, a refund total, or a tender amount. The refund is `halfUp(quantity × original sale line actualUnitPrice, 2)`. One tender is stored: `CASH`, `ORIGINAL_CARD`, or `STORE_CREDIT`. The type is whatever the client selects. The original sale's tender is on the sale row and is not copied into the agent request.
 
@@ -30,14 +30,18 @@ The client cannot submit a unit price, a refund total, or a tender amount. The r
 | Step | Who | Persisted effect | Money moves |
 | --- | --- | --- | --- |
 | `POST /api/v1/auth/login` | Employee | Session. Failed anonymous login has an empty 401 and no stored counter. | No |
-| `GET /api/v1/transactions` | Anonymous or employee | None. Receipt lookup is public. | No |
+| `GET /api/v1/transactions` | Employee | None. Receipt lookup requires an employee. | No |
 | `POST /api/v1/returns` | Employee | `IN_PROGRESS` return. Customer copied from the sale. | No |
 | Add, update, or remove an item | Employee | Allowed only in `IN_PROGRESS` and `READY_FOR_TENDER`. Quantity must be > 0 and within the remaining quantity. | No |
 | `PUT .../tender` | Employee | Allowed only in `READY_FOR_TENDER`. Replaces the single tender type and sets the amount to the calculated total. | No |
 | `POST .../complete` | Employee | See the sequence below. | Only on `APPROVE` |
 | `POST .../manager-decisions` | Manager | `APPROVE` settles. `DENY` stores `DENIED`. One decision per return. Note optional, max 1000 characters. | Only on `APPROVE` |
+| `POST .../authorization-recovery` | Manager | `PENDING_AUTHORIZATION` becomes `CANCELLED` and its reservation is released. | No |
+| `POST .../restrictions/{id}/decisions` | Manager | Authorizes or maintains one scope. Does not settle a return. | No |
 
 `complete` is two database transactions with the agent call between them. Exposure changes lock the customer when the return has one, then the employee who opened the return, then the original sale, then the return.
+
+Persistent customer and employee restrictions are implemented and disabled by default. A bounded manager grant for one scope is part of that implementation and is described in [Restrictions](restrictions.md). The resume, claim, and `risk-restrictions` design later in this document is not that implementation and is not built.
 
 1. Accept `READY_FOR_TENDER` or `PENDING_AUTHORIZATION`. Reject `COMPLETED`, `DENIED`, `PENDING_MANAGER`, `CANCELLED`, a missing tender, a non-positive total, or a quantity that is no longer returnable. Claim or reuse the exposure reservation, set `PENDING_AUTHORIZATION` when the status was `READY_FOR_TENDER`, flush, and build the context.
 2. Call the route outside the transaction.
@@ -45,7 +49,7 @@ The client cannot submit a unit price, a refund total, or a tender amount. The r
 
 A quantity failure on the second check releases the reservation, sets the status back to `READY_FOR_TENDER`, does not store the assessment, and returns 409. A version mismatch leaves the status as it is, which can remain `PENDING_AUTHORIZATION`, and returns 409. `complete` may be called again from `PENDING_AUTHORIZATION`.
 
-`CANCELLED` and `APPROVED` exist on the enum. No implemented route assigns them.
+`APPROVED` exists on the status enum and no route assigns it. `CANCELLED` is assigned by authorization recovery of `PENDING_AUTHORIZATION`. The client sequence is [Frontend integration](api/frontend-integration.md).
 
 Remaining quantity is purchased quantity, minus this return's lines, minus other `COMPLETED` returns, minus lines on other returns whose exposure reservation is `RESERVED`. `DENIED`, `IN_PROGRESS`, and `READY_FOR_TENDER` do not consume quantity unless a `RESERVED` row is still attached. Two open returns may select the same line before either is reserved. The second settlement fails once the first return is `COMPLETED` or still `RESERVED`.
 
@@ -116,13 +120,13 @@ A later manager decision does not change `assessment.decision`. Quantity is stil
 - The score describes one attempt. Denied and held attempts never enter the next score. A cashier can open a new return for the same sale after a deny, and v1 scores it as a first look.
 - Score ≥ 80 denies the refund with no manager path. Stacked ordinary reasons reach that line. See example B in section 6.
 - The `local` route has no behaviour score. It is the default. A route `APPROVE` still stops at the exposure ceiling.
-- The agent is an unauthenticated network call. The POS applies whatever decision comes back when the ids match. A forged `APPROVE` under both ceilings settles.
-- The default database is in-memory. Process exit drops assessments, holds, and reviews unless the `durable` profile is used.
+- The agent call requires `X-Returna-Token`. A caller who does not have `possim.returna.shared-secret` cannot submit a decision. A matching `APPROVE` is still the route decision: while behaviour is `shadow` and restrictions are `off`, an approval under both ceilings settles. It cannot override a ceiling, an enforced behavioural hold, or an active restriction.
+- The default database is in-memory. Process exit drops assessments, holds, and reviews unless the `durable` profile is used. Starting with behaviour or restriction enforcement on that in-memory database is refused unless `possim.durability.allow-ephemeral-enforcement=true`.
 - There is no idempotency key. A second `complete` while the first is still in `PENDING_AUTHORIZATION` calls the route again. The return lock and the version check serialize application for that one return. Two returns are serialized only when they share a customer, employee, or sale.
-- Manager note may be blank. Manager authentication does not by itself clear a hold; the explicit decision does. That part is already right.
+- A manager note may be absent. Characters at or below U+0020 are trimmed, and a note that trims to empty is stored as null. Manager authentication does not by itself clear a hold; the explicit decision does.
 - `NO_CUSTOMER` is a fact about the original sale. The return API cannot attach or remove a customer (`PATCH /returns/{id}` is `501`). Charging it as cashier behaviour overstates what the cashier did.
 - `currentPrice` is sent and is not the refund price. A higher shelf price cannot increase the refund through this API.
-- Anonymous `GET /api/v1/transactions` exposes completed sales, including lines and the paid price, to anyone who knows or guesses a receipt number or id. That is a confidentiality gap. It is not a signal the risk score can count, because a failed anonymous lookup is not stored and a successful one has no actor id.
+- `GET /api/v1/transactions` requires an employee. The sale payload still contains lines and the paid price for any authenticated employee who knows a receipt number or id. It does not contain the customer or the employee. A failed anonymous lookup is not stored.
 
 **Assumption.** One organization, one currency (`possim.currency`, default `CAD`), and one tender line per return. Seed data matches that. The schema does not enforce a single tender in the database; the service keeps one.
 

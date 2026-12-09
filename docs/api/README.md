@@ -2,7 +2,7 @@
 
 Base URL: `http://localhost:8080/api/v1`
 
-The POS API covers employee sessions, completed-sale lookup, the return workflow, and manager review. Refund scoring is not part of this API. It runs in the [Returna agent](../architecture.md#returna-agent) when `possim.tender.authorization-route=returna`.
+The POS API covers employee sessions, completed-sale lookup, the return workflow, manager review, scope restrictions, and authorization recovery. The client sequence, including holds, grants, cycles, and machine-readable errors, is the [frontend integration contract](frontend-integration.md). Refund scoring is not part of this API. It runs in the [Returna agent](../architecture.md#returna-agent) when `possim.tender.authorization-route=returna`.
 
 ## Conventions
 
@@ -25,12 +25,12 @@ Enum values are case-sensitive. `reasonCode`, `condition`, and manager `decision
 
 ## Calling the API
 
-`GET /api/v1/transactions` and `GET /api/v1/transactions/{id}` succeed without a session. Other routes require an authenticated employee. Unsafe methods also require CSRF. A failed public lookup does not return its application error to an anonymous caller; see [Errors](errors.md).
+Every route except `POST /api/v1/auth/login` requires an authenticated employee. Unsafe methods also require CSRF. An anonymous call does not receive the application error body; see [Errors](errors.md).
 
 ```bash
 POS=http://localhost:8080/api/v1
 COOKIES=$(mktemp)
-curl -fsS -c "$COOKIES" "$POS/transactions?receiptNumber=100001" >/dev/null
+curl -fsS -c "$COOKIES" -o /dev/null "$POS/auth/csrf"
 TOKEN=$(awk '$6 == "XSRF-TOKEN" { print $7 }' "$COOKIES")
 curl -fsS -b "$COOKIES" -c "$COOKIES" \
   -H "Content-Type: application/json" \
@@ -45,11 +45,12 @@ Use the `JSESSIONID` from the login response on later calls. Read `XSRF-TOKEN` f
 
 | Method | Path | Access | Description |
 | --- | --- | --- | --- |
+| `GET` | `/api/v1/auth/csrf` | Public | [Set the CSRF cookie](authentication.md#get-apiv1authcsrf) |
 | `POST` | `/api/v1/auth/login` | Public, CSRF | [Open a session](authentication.md#post-apiv1authlogin) |
 | `GET` | `/api/v1/auth/me` | Employee | [Current employee](authentication.md#get-apiv1authme) |
 | `POST` | `/api/v1/auth/logout` | Employee, CSRF | [End the session](authentication.md#post-apiv1authlogout) |
-| `GET` | `/api/v1/transactions` | Public | [Search completed sales by receipt](transactions.md#get-apiv1transactions) |
-| `GET` | `/api/v1/transactions/{id}` | Public | [Get one completed sale](transactions.md#get-apiv1transactionsid) |
+| `GET` | `/api/v1/transactions` | Employee | [Search completed sales by receipt](transactions.md#get-apiv1transactions) |
+| `GET` | `/api/v1/transactions/{id}` | Employee | [Get one completed sale](transactions.md#get-apiv1transactionsid) |
 | `POST` | `/api/v1/returns` | Employee, CSRF | [Open a return](returns.md#post-apiv1returns) |
 | `GET` | `/api/v1/returns/{returnId}` | Employee | [Get a return](returns.md#get-apiv1returnsreturnid) |
 | `POST` | `/api/v1/returns/{returnId}/items` | Employee, CSRF | [Add a return item](returns.md#post-apiv1returnsreturniditems) |
@@ -60,6 +61,10 @@ Use the `JSESSIONID` from the login response on later calls. Read `XSRF-TOKEN` f
 | `POST` | `/api/v1/returns/{returnId}/complete` | Employee, CSRF | [Authorize the return](returns.md#post-apiv1returnsreturnidcomplete) |
 | `GET` | `/api/v1/returns?status=PENDING_MANAGER` | `MANAGER` | [List held returns](manager-review.md#get-apiv1returns) |
 | `POST` | `/api/v1/returns/{returnId}/manager-decisions` | `MANAGER`, CSRF | [Resolve a held return](manager-review.md#post-apiv1returnsreturnidmanager-decisions) |
+| `POST` | `/api/v1/returns/{returnId}/authorization-recovery` | `MANAGER`, CSRF | [Recover an abandoned authorization](../restrictions.md#abandoned-authorization) |
+| `GET` | `/api/v1/restrictions` | `MANAGER` | [Read one scope](../restrictions.md#api) |
+| `GET` | `/api/v1/restrictions/{restrictionId}` | `MANAGER` | [Read one restriction](../restrictions.md#api) |
+| `POST` | `/api/v1/restrictions/{restrictionId}/decisions` | `MANAGER`, CSRF | [Authorize or maintain a scope](../restrictions.md#authorization-endpoint) |
 
 Employee means any authenticated `CASHIER` or `MANAGER`.
 
