@@ -19,7 +19,7 @@ Switch with the **Mode** menu at the top of the page, or with `?mode=demo` / `?m
 
 - **Node.js** (any recent version) for the register's server.
 - **Java 21 or newer** for PosSim. Only needed in Connected mode.
-- The **PosSim repository** (`ReturnA-master`), from the backend team. It is not part of this repository.
+- The **PosSim repository**: [gitBerkayS/ReturnA](https://github.com/gitBerkayS/ReturnA). It is not part of this repository. Clone it, or download it as a ZIP (which unpacks to `ReturnA-master`).
 - An internet connection for the page's fonts (it still works offline, with system fonts).
 
 ## Quick start: Demo mode
