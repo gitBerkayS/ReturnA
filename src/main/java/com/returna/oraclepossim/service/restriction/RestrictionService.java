@@ -33,6 +33,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,12 +67,27 @@ public class RestrictionService {
 
     public RestrictionPlan plan(Long customerId, Long openerId, Long actorId, List<Trigger> triggers,
                                 BigDecimal amount) {
+        return plan(customerId == null ? List.of() : List.of(customerId), openerId, actorId, triggers, amount);
+    }
+
+    /**
+     * Same customer set as {@link RestrictionGuard}: purchaser, returning customer, and the sale's
+     * customer. One id is one scope, so a person who is both purchaser and returning customer is
+     * not planned twice.
+     */
+    public RestrictionPlan plan(RetailTransaction returnTx, Long actorId, List<Trigger> triggers, BigDecimal amount) {
+        Long openerId = returnTx.getEmployee() == null ? null : returnTx.getEmployee().getId();
+        return plan(RestrictionGuard.customerIds(returnTx, null), openerId, actorId, triggers, amount);
+    }
+
+    public RestrictionPlan plan(Collection<Long> customerIds, Long openerId, Long actorId, List<Trigger> triggers,
+                                BigDecimal amount) {
         if (!policy.enabled()) {
             return new RestrictionPlan(false, false, true, true, false, List.of(), List.of());
         }
         List<Trigger> safeTriggers = triggers == null ? List.of() : triggers;
         List<ScopeCheck> scopes = new ArrayList<>();
-        for (Subject subject : subjects(customerId, openerId, actorId)) {
+        for (Subject subject : subjects(customerIds, openerId, actorId)) {
             scopes.add(new ScopeCheck(subject.scope(), subject.id(), find(subject.scope(), subject.id())));
         }
         for (Trigger trigger : safeTriggers) {
@@ -112,6 +128,8 @@ public class RestrictionService {
     /**
      * Reduces every live grant that this settlement is operating under. Call it in the settlement
      * transaction, after the subject locks, and only when the refund is actually settling.
+     * Each distinct customer and employee is consumed once, including a returning customer whose
+     * grant was required to permit the refund.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void consume(RetailTransaction returnTx, Employee actor, BigDecimal amount) {
@@ -120,8 +138,8 @@ public class RestrictionService {
         }
         BigDecimal money = RefundCalculator.money(amount);
         Instant now = clock.instant();
-        Long customerId = returnTx.getCustomer() == null ? null : returnTx.getCustomer().getId();
-        for (Subject subject : subjects(customerId, returnTx.getEmployee().getId(), actor.getId())) {
+        for (Subject subject : subjects(RestrictionGuard.customerIds(returnTx, null),
+                returnTx.getEmployee().getId(), actor.getId())) {
             OperationalRestriction row = find(subject.scope(), subject.id());
             if (row == null || row.getState() != RestrictionState.AUTHORIZED) {
                 continue;
@@ -287,9 +305,17 @@ public class RestrictionService {
         return restrictions.findByScopeTypeAndSubjectId(scope, subjectId).orElse(null);
     }
 
-    private static List<Subject> subjects(Long customerId, Long openerId, Long actorId) {
-        List<Subject> subjects = new ArrayList<>(3);
-        if (customerId != null) {
+    private static List<Subject> subjects(Collection<Long> customerIds, Long openerId, Long actorId) {
+        List<Subject> subjects = new ArrayList<>();
+        TreeSet<Long> orderedCustomers = new TreeSet<>();
+        if (customerIds != null) {
+            for (Long customerId : customerIds) {
+                if (customerId != null) {
+                    orderedCustomers.add(customerId);
+                }
+            }
+        }
+        for (Long customerId : orderedCustomers) {
             subjects.add(new Subject(RestrictionScope.CUSTOMER, customerId));
         }
         TreeSet<Long> employeeIds = new TreeSet<>();

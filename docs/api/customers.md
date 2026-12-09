@@ -1,6 +1,6 @@
 # Customers
 
-Customer lookup is a read. It does not create a customer, attach one to a return, reserve quantity, or authorize a refund. `POST /api/v1/customers` and `PATCH /api/v1/customers/{customerId}` stay `501`.
+Customer lookup is a read. It does not create a customer, attach one to a return, reserve quantity, or authorize a refund. Search returns the `customerId` a cashier sends to [`PATCH /api/v1/returns/{returnId}`](returns.md#patch-apiv1returnsreturnid). `POST /api/v1/customers` and `PATCH /api/v1/customers/{customerId}` stay `501`.
 
 An employee session or HTTP Basic is required. An anonymous caller receives an empty `401`. A cashier and a manager see the same fields. Fraud scores, manager notes, restriction state, and activity evidence are not included.
 
@@ -168,10 +168,22 @@ Server rows do not include the evidence text. That text can hold a justification
 
 `total` counts every matching server row and every linked client row. The route only pages through the newest 200 of those rows. A request whose page would pass that window is `400` with message `Activity results are limited to the most recent 200 events`. Older rows stay in the tables they already live in.
 
+## Purchase ownership and a returning customer
+
+A sale belongs to `sale.customer`. Opening a return copies that purchaser onto the return's `customer_id`. `PATCH /api/v1/returns/{returnId}` can name a different returning customer in `returning_customer_id`. It does not move the sale, and it does not replace the purchaser copy.
+
+| Read | Who it lists |
+| --- | --- |
+| `GET .../purchases` | Completed sale lines of this customer. A return line appears under that sale because it points at the sale line. The returning customer does not gain the purchase. |
+| `GET .../transactions` | Sales and returns whose `customer_id` is this customer. That is the purchaser copy, not `returning_customer_id`. |
+| `GET .../activity` | Server rows whose customer column is this customer, plus client events linked through those sales or returns. A `customerId` string in a POS payload is not a link. `RETURN_CUSTOMER_ASSOCIATED` is stored on the purchaser, so it shows here for the purchaser and not for the returning customer. An anonymous sale stores that event with a null customer, so it is on neither customer's activity. |
+
+Exposure, behavioural history, and the refund decision's customer id use the purchaser copy. They are not copied onto the returning customer. A grant on the returning customer is still spent when a refund that needed it settles, and that spend is restriction capacity, not a second exposure row. Associating a customer with an anonymous sale does not create a purchaser and does not put the return on that customer's purchases or transactions.
+
 ## What these routes do not do
 
 - They do not create or edit a customer.
-- They do not attach a customer to a return. `PATCH /api/v1/returns/{returnId}` is still `501`.
+- They do not attach a customer. Association is [`PATCH /api/v1/returns/{returnId}`](returns.md#patch-apiv1returnsreturnid), and only for an existing customer.
 - They do not open a blind return, change a price, or apply a discount.
 - They do not clear a restriction. A restricted customer can be found, and a later return for that customer is still refused while enforcement is on.
 - They do not decide wardrobing, a no-receipt return, or any other fraud case. The history is the sale and return rows. The decision remains the existing refund path.

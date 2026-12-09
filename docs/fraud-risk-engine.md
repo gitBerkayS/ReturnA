@@ -25,7 +25,7 @@ The client cannot submit a unit price, a refund total, or a tender amount. The r
 
 `possim.tender.authorization-route` chooses the route. The default `local` route returns `APPROVE` with no assessment whenever the return still has lines, a positive total, and a tender type. The `returna` route `POST`s the context to `/api/v1/evaluate`. Connect and read timeouts are both `possim.returna.read-timeout` (default 2s). Any other route name fails the call with 500 after the return may already be `PENDING_AUTHORIZATION`.
 
-`POST /api/v1/returns/evaluate`, `POST` and `PATCH` customer routes, return cancel, and return patch are stubs and answer `501`. Customer search, profile, purchases, transactions, and activity are reads. POS events are stored as client-reported evidence and do not settle a refund. There is no offline queue, no drawer, no till count, no post-void, and no processor integration.
+`POST /api/v1/returns/evaluate`, `POST` and `PATCH` customer routes, and return cancel are stubs and answer `501`. `PATCH /api/v1/returns/{returnId}` associates an existing returning customer and leaves the purchaser, the price, and the score inputs unchanged. Customer search, profile, purchases, transactions, and activity are reads. POS events are stored as client-reported evidence and do not settle a refund or associate a customer. There is no offline queue, no drawer, no till count, no post-void, and no processor integration.
 
 ### Lifecycle that can actually happen
 
@@ -33,7 +33,8 @@ The client cannot submit a unit price, a refund total, or a tender amount. The r
 | --- | --- | --- | --- |
 | `POST /api/v1/auth/login` | Employee | Session. Failed anonymous login has an empty 401 and no stored counter. | No |
 | `GET /api/v1/transactions` | Employee | None. Receipt lookup requires an employee. | No |
-| `POST /api/v1/returns` | Employee | `IN_PROGRESS` return. Customer copied from the sale. | No |
+| `POST /api/v1/returns` | Employee | `IN_PROGRESS` return. Purchaser copied from the sale. Returning customer is null. | No |
+| `PATCH /api/v1/returns/{returnId}` | Employee | Sets, replaces, or clears the returning customer while the return is editable and has no `RESERVED` exposure. The purchaser copy is unchanged. | No |
 | Add, update, or remove an item | Employee | Allowed only in `IN_PROGRESS` and `READY_FOR_TENDER`. Quantity must be > 0 and within the remaining quantity. | No |
 | `PUT .../tender` | Employee | Allowed only in `READY_FOR_TENDER`. Replaces the single tender type and sets the amount to the calculated total. | No |
 | `POST .../complete` | Employee | See the sequence below. | Only on `APPROVE` |
@@ -126,7 +127,7 @@ A later manager decision does not change `assessment.decision`. Quantity is stil
 - The default database is in-memory. Process exit drops assessments, holds, and reviews unless the `durable` profile is used. Starting with behaviour or restriction enforcement on that in-memory database is refused unless `possim.durability.allow-ephemeral-enforcement=true`.
 - There is no idempotency key. A second `complete` while the first is still in `PENDING_AUTHORIZATION` calls the route again. The return lock and the version check serialize application for that one return. Two returns are serialized only when they share a customer, employee, or sale.
 - A manager note may be absent. Characters at or below U+0020 are trimmed, and a note that trims to empty is stored as null. Manager authentication does not by itself clear a hold; the explicit decision does.
-- `NO_CUSTOMER` is a fact about the original sale. The return API cannot attach or remove a customer (`PATCH /returns/{id}` is `501`). Charging it as cashier behaviour overstates what the cashier did.
+- `NO_CUSTOMER` is a fact about the original sale. Associating a returning customer does not give an anonymous sale a purchaser and does not change that fact. Charging it as cashier behaviour overstates what the cashier did.
 - `currentPrice` is sent and is not the refund price. A higher shelf price cannot increase the refund through this API.
 - `GET /api/v1/transactions` requires an employee. The sale payload still contains lines and the paid price for any authenticated employee who knows a receipt number or id. It does not contain the customer or the employee. A failed anonymous lookup is not stored.
 
@@ -160,7 +161,7 @@ Browser cases R1–R13 and planned cases P1–P13 in `docs/fraud-cases.md` are r
 - **Exposure.** Each return settles independently. v1 adds 25 + 20 = 45 and holds the return that crosses the count, regardless of amount.
 - **Severity / confidence.** Low severity at low amounts, low confidence.
 - **Response today.** Manager hold on the `returna` route once both predicates are true.
-- **Limit.** The customer id is the sale's customer. The cashier cannot point the refund at a different profile through this API, and cannot create a profile (`POST /customers` is `501`). Collusion by inventing customers is not available here.
+- **Limit.** History and exposure use the sale's customer. The cashier can record a different returning customer. That association is stored and is not a scoring input, and it does not move the purchase. Creating a profile is still `501`. Collusion by inventing customers is not available here.
 
 ### S3. Refund large relative to this customer's own median
 

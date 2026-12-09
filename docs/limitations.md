@@ -13,11 +13,11 @@ These are properties of the tree as it is. They are not a backlog disguised as i
 
 ## Product surface
 
-- Customer search, profile, purchase history, customer transactions, and customer activity are reads. `POST` and `PATCH` customer routes, `POST /api/v1/returns/evaluate`, return patch, return cancel, price-limit lookup, and `GET /api/v1/health` answer `501` after authentication.
+- Customer search, profile, purchase history, customer transactions, and customer activity are reads. `POST` and `PATCH` customer routes, `POST /api/v1/returns/evaluate`, return cancel, price-limit lookup, and `GET /api/v1/health` answer `501` after authentication. `PATCH /api/v1/returns/{returnId}` associates an existing returning customer and does not create one.
 - Sales are not created through the API. The `dev` loader inserts three completed sales.
 - `TransactionStatus.APPROVED` is unused. `CANCELLED` is used only by manager recovery of `PENDING_AUTHORIZATION`.
 - There is no drawer, till, post-void, processor, card token, or offline queue.
-- `POST /api/v1/pos-events` stores the catalog as client-reported evidence. It does not score risk, settle a refund, change a price, or grant an approval. Blind returns, price overrides, manual discounts, and attaching a customer to an existing return are still unimplemented. Customer lookup is a read and is specified in [Customers](api/customers.md). See [POS capability gaps](api/pos-capability-gaps.md).
+- `POST /api/v1/pos-events` stores the catalog as client-reported evidence. It does not score risk, settle a refund, change a price, grant an approval, or associate a returning customer. Blind returns, price overrides, and manual discounts are still unimplemented. Customer lookup is a read and is specified in [Customers](api/customers.md). Associating an existing customer is [return patch](api/returns.md#patch-apiv1returnsreturnid). See [POS capability gaps](api/pos-capability-gaps.md).
 - The return stores the sale's store and register, not the workstation that performed the return. `occurredAt` is the open time. `settledAt` is the settlement time. Exposure uses `settledAt`. Behaviour windows use the authorization or denial activity time.
 - One tender line is a service rule. The schema does not enforce it.
 - There is no idempotency key on `complete`. A retry while the return is `PENDING_AUTHORIZATION` calls the route again.

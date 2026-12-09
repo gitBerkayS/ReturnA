@@ -84,11 +84,10 @@ public class RefundDecisionService {
                 behaviour == null ? null : behaviour.recommendation()));
         if (restrictionPolicy.enabled()) {
             Employee actor = currentEmployee.require();
-            Long customerId = returnTx.getCustomer() == null ? null : returnTx.getCustomer().getId();
             List<Trigger> triggers = RestrictionPolicyEngine.triggers(
                     restrictionInput(route, projection, behaviour, mode));
             RestrictionPlan plan = restrictionService.plan(
-                    customerId, returnTx.getEmployee().getId(), actor.getId(), triggers, projection.amount());
+                    returnTx, actor.getId(), triggers, projection.amount());
             boolean creating = !plan.creates().isEmpty() || !plan.reactivations().isEmpty();
             if (plan.blocksSettlement()) {
                 verdict = holdForExistingRestriction(verdict, plan.existingBlock(), creating);

@@ -60,6 +60,7 @@ Use the `JSESSIONID` from the login response on later calls. Read `XSRF-TOKEN` f
 | `GET` | `/api/v1/customers/{customerId}/activity` | Employee | [Server activity and linked client events](customers.md#get-apiv1customerscustomeridactivity) |
 | `POST` | `/api/v1/returns` | Employee, CSRF | [Open a return](returns.md#post-apiv1returns) |
 | `GET` | `/api/v1/returns/{returnId}` | Employee | [Get a return](returns.md#get-apiv1returnsreturnid) |
+| `PATCH` | `/api/v1/returns/{returnId}` | Employee, CSRF | [Associate a returning customer](returns.md#patch-apiv1returnsreturnid) |
 | `POST` | `/api/v1/returns/{returnId}/items` | Employee, CSRF | [Add a return item](returns.md#post-apiv1returnsreturniditems) |
 | `GET` | `/api/v1/returns/{returnId}/items` | Employee | [List return items](returns.md#get-apiv1returnsreturniditems) |
 | `PATCH` | `/api/v1/returns/{returnId}/items/{returnItemId}` | Employee, CSRF | [Update a return item](returns.md#patch-apiv1returnsreturniditemsreturnitemid) |
@@ -87,7 +88,6 @@ These handlers exist and respond with an empty `501` after authentication succee
 | `GET` | `/api/v1/health` | Employee |
 | `POST` | `/api/v1/customers` | Employee, CSRF |
 | `PATCH` | `/api/v1/customers/{customerId}` | Employee, CSRF |
-| `PATCH` | `/api/v1/returns/{returnId}` | Employee, CSRF |
 | `POST` | `/api/v1/returns/{returnId}/cancel` | Employee, CSRF |
 | `POST` | `/api/v1/returns/evaluate` | Employee, CSRF |
 | `GET` | `/api/v1/returns/{returnId}/items/{returnItemId}/price-limits` | Employee |

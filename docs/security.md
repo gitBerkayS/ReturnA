@@ -83,7 +83,7 @@ The client cannot submit a unit price, a refund total, or a tender amount. Those
 
 Reason and condition are trimmed and matched to the enums. An unknown value is 400. Tender type is deserialized as an enum and is not trimmed.
 
-Return creation requires a completed sale. Store, register, business date, and customer are copied from that sale. `PATCH /api/v1/returns/{returnId}` is `501`, so the client cannot retarget the customer.
+Return creation requires a completed sale. Store, register, business date, and the purchaser are copied from that sale. `PATCH /api/v1/returns/{returnId}` can set or clear the returning customer. It cannot replace the purchaser, the sale, or the calculated refund.
 
 Manager notes and justifications are trimmed with `String.trim()` (characters at or below U+0020). Empty after trim is rejected for a justification and stored as null for a manager note. Length limits are 1000 characters after trim, and the recorded JSON must fit the activity or restriction-event column. A value that does not fit is 400 and the row is unchanged.
 

@@ -1,6 +1,6 @@
 # Returns
 
-A return is a `RETURN` transaction linked to one completed `SALE`. The original sale is the source of store, register, business date, customer, and line prices. The return transaction is the new record identified by `returnId`.
+A return is a `RETURN` transaction linked to one completed `SALE`. The original sale is the source of store, register, business date, the purchaser, and line prices. The return transaction is the new record identified by `returnId`. The purchaser copied onto the return and a cashier-identified returning customer are two different fields.
 
 The client does not set `status`. Item edits are allowed only in `IN_PROGRESS` and `READY_FOR_TENDER`.
 
@@ -94,6 +94,8 @@ Values are trimmed and then matched exactly. Any other value is `400`.
 | --- | --- | --- |
 | `returnId` | number | Return transaction id. |
 | `originalTransactionId` | number or null | Linked sale id. |
+| `originalPurchaserId` | number or null | Customer on the original sale. Null when that sale has no customer. Not changed by `PATCH`. |
+| `returningCustomerId` | number or null | Customer the cashier associated with this return. Null until `PATCH` sets one. |
 | `type` | string | `RETURN`. |
 | `status` | string | See [Status](#status). |
 | `refundTotal` | number | Calculated total, two decimal places. `0.00` when there are no items. |
@@ -373,10 +375,10 @@ Projected exposure is settled exposure inside the window, plus earlier unresolve
 | `409` | No items | `Return has no items` |
 | `409` | Already `COMPLETED` | `Return is already completed` |
 | `409` | `DENIED` | `A denied return cannot be completed` |
-| `409` | `PENDING_MANAGER` while restriction enforcement is on and the customer, opener, or caller is restricted | [Scope restriction](errors.md#scope-restriction). This is checked before the waiting-for-manager and stop-loss bodies. |
+| `409` | `PENDING_MANAGER` while restriction enforcement is on and the purchaser, the returning customer, the opener, or the caller is restricted | [Scope restriction](errors.md#scope-restriction). This is checked before the waiting-for-manager and stop-loss bodies. |
 | `409` | `PENDING_MANAGER` without a stop-loss record | `Return is waiting for manager review` |
 | `409` | `PENDING_MANAGER` after stop-loss | Same message, plus `code` `STOP_LOSS` and `enforcement`. See [Errors](errors.md#stop-loss). |
-| `409` | `READY_FOR_TENDER` while restriction enforcement is on and the customer, opener, or caller is restricted | [Scope restriction](errors.md#scope-restriction). No reservation is claimed. |
+| `409` | `READY_FOR_TENDER` while restriction enforcement is on and the purchaser, the returning customer, the opener, or the caller is restricted | [Scope restriction](errors.md#scope-restriction). No reservation is claimed. |
 | `409` | `CANCELLED` | `A cancelled return cannot be completed` |
 | `409` | Not linked to a sale | `Return is not linked to an original sale` |
 | `409` | The return changed while the route was in progress | `The return changed before the authorization decision could be applied` |
@@ -385,4 +387,82 @@ Projected exposure is settled exposure inside the window, plus earlier unresolve
 
 An unrecognized `possim.tender.authorization-route` throws `IllegalStateException` before a decision is applied. The return can already be `PENDING_AUTHORIZATION`. An authenticated caller receives `500` with message `Tender authorization route '{name}' is not installed`.
 
-`PATCH /api/v1/returns/{returnId}`, `POST /api/v1/returns/{returnId}/cancel`, `POST /api/v1/returns/evaluate`, and price-limit lookup are stubs. See the [unimplemented routes](README.md#unimplemented-routes).
+`POST /api/v1/returns/{returnId}/cancel`, `POST /api/v1/returns/evaluate`, and price-limit lookup are stubs. See the [unimplemented routes](README.md#unimplemented-routes).
+
+## `PATCH /api/v1/returns/{returnId}`
+
+Associates, replaces, or clears the returning customer on a receipt-backed return. It does not create a customer and does not edit a customer profile. `POST /api/v1/customers` and `PATCH /api/v1/customers/{customerId}` stay `501`.
+
+Access: employee. CSRF required. An anonymous call that includes a CSRF token receives an empty `401`. A missing or mismatched CSRF token is `403` and does not change the return.
+
+The id comes from [customer search](customers.md#get-apiv1customers). Send that result's `customerId`. A `customer_attached` or `customer_result_selected` POS event does not set this field. Those events stay client-reported evidence.
+
+```json
+{ "returningCustomerId": 7 }
+```
+
+`null` clears the association:
+
+```json
+{ "returningCustomerId": null }
+```
+
+The field must be present. An empty object is `400` with message `Provide a returning customer id, or null to clear it`. Unknown JSON fields are ignored. A non-numeric id is `400` from JSON parsing and does not change the return.
+
+A submitted `actualUnitPrice` or `refundTotal` is `400` with the same message as an item edit: `Refund amounts are calculated from the original purchase price and cannot be submitted by the client`. The prices and the total stay as they were.
+
+Success is `200` and the [return object](#return-object). Both identities are on that object.
+
+```json
+{
+  "returnId": 8,
+  "originalTransactionId": 7,
+  "originalPurchaserId": 6,
+  "returningCustomerId": 7,
+  "type": "RETURN",
+  "status": "IN_PROGRESS",
+  "refundTotal": 0.00,
+  "currency": "CAD",
+  "items": [],
+  "tender": null,
+  "assessment": null,
+  "managerReview": null,
+  "enforcement": null,
+  "decision": null
+}
+```
+
+Sending the id that is already stored is `200` and does not append an activity row. Restriction checks still run, so a blocked customer is `409` rather than a silent success.
+
+| Status | When | Message |
+| --- | --- | --- |
+| `400` | `returningCustomerId` is absent | `Provide a returning customer id, or null to clear it` |
+| `400` | `actualUnitPrice` or `refundTotal` is present and not null | The client-price message above |
+| `404` | The numeric customer id is not a customer | `Customer {id} was not found`. Checked before any lock. |
+| `404` | The id is missing or is not a return | `Return {returnId} was not found` |
+| `409` | Status is not `IN_PROGRESS` or `READY_FOR_TENDER` | `Return {returnId} can no longer be changed` |
+| `409` | An exposure reservation for this return is `RESERVED` | Same message. A `RELEASED` reservation still allows the change. A selected tender does not, by itself, block it. |
+| `409` | Restriction enforcement is on and the purchaser, the current returning customer, the proposed customer, the opener, or the caller is restricted | [Scope restriction](errors.md#scope-restriction). Customers are reported before employees, and customers are checked in ascending id. |
+| `409` | The purchaser or the returning customer changed after this call read them and before it locked the return | `The return customer changed before this operation could continue` |
+
+`PENDING_AUTHORIZATION`, `PENDING_MANAGER`, `COMPLETED`, `DENIED`, `CANCELLED`, and `APPROVED` are not editable. `APPROVED` is not assigned by a route. Clearing or replacing the returning customer does not skip a restriction on the customer who is already associated, on the purchaser, or on the proposed customer.
+
+The call does not change the original sale id, the sale's customer, `customer_id` on the return, purchased quantities, original unit prices, the refund total, or which lines are eligible. A different returning customer is not treated as fraud. Gifts and returns made for someone else remain ordinary returns.
+
+### What the two identities are used for
+
+`originalPurchaserId` is the sale's customer. `customer_id` on the return is a copy of that purchaser, taken when the return is opened, and this `PATCH` does not write it.
+
+Exposure, behavioural scoring, refund-decision `customerId`, purchase history, customer transactions, and the customer column on server activity stay on that purchaser copy. They are not moved to the returning customer and they are not counted twice.
+
+A restriction on the purchaser, the returning customer, or the sale's customer is checked on item edits, tender selection, association, `complete`, and manager `APPROVE`. An expired or exhausted grant blocks those calls. A live grant with enough remaining amount lets the call continue. Settlement spends each distinct grant that was required, by the full refund total, in the same transaction as the settlement. The same customer is spent once when that person is both the purchaser and the returning customer. A denial, a hold, and a rejected `complete` do not spend capacity. The exposure reservation stays on the purchaser.
+
+Customer purchases nest this return under the original sale because the return line points at the sale line. The returning customer's purchases, transactions, and activity do not gain the sale or the return. Server activity for the change is listed on the purchaser, because the activity row's customer is the purchaser copy. An anonymous sale has a null purchaser. Associating a returning customer does not create one, does not open a customer exposure scope, and does not change the `NO_CUSTOMER` behaviour fact. That return is not added to the returning customer's history.
+
+A real change appends one `RETURN_CUSTOMER_ASSOCIATED` activity row in the same transaction as the column update. No row is written when the id did not change. The row has no dedup key. The actor is the authenticated employee. `occurredAt` is the server clock. The amount is the current refund total, not a delta. Outcome is `COMMITTED`. Evidence is:
+
+```json
+{"returnId":8,"saleId":7,"originalPurchaserId":6,"previousReturningCustomerId":null,"returningCustomerId":7}
+```
+
+`originalPurchaserId`, `previousReturningCustomerId`, and `returningCustomerId` are JSON null when there is no such customer. Scoring does not read this event type and does not add a weight for it.

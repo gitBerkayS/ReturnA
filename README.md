@@ -57,7 +57,7 @@ The [simulation](docs/simulation-evaluation.md) is a synthetic study, not a meas
 ## Limitations
 
 - Ceilings, behaviour weights, and restriction triggers are simulator settings. The simulation is not a reason to turn enforcement on in the shipped file.
-- Customer search and purchase history are reads. `POST` and `PATCH` customer routes, `POST /api/v1/returns/evaluate`, return patch, return cancel, price-limit lookup, and `GET /api/v1/health` answer `501`. Blind returns, price overrides, and manual discounts are not implemented. The gap list is [POS capability gaps](docs/api/pos-capability-gaps.md).
+- Customer search and purchase history are reads. `PATCH /api/v1/returns/{returnId}` associates an existing returning customer. `POST` and `PATCH` customer routes, `POST /api/v1/returns/evaluate`, return cancel, price-limit lookup, and `GET /api/v1/health` answer `501`. Blind returns, price overrides, and manual discounts are not implemented. The gap list is [POS capability gaps](docs/api/pos-capability-gaps.md).
 - `POST /api/v1/pos-events` stores client-reported register events. Those events do not score risk and do not settle a refund.
 - The status `APPROVED` is unused. `CANCELLED` is used only by manager recovery of `PENDING_AUTHORIZATION`.
 - Cookies are not marked `Secure`. The H2 console is localhost-only and requires an employee session.

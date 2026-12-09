@@ -70,9 +70,15 @@ public class RetailTransaction {
     @JoinColumn(name = "employee_id", nullable = false)
     private Employee employee;
 
+    /** Purchaser copied from the sale. Exposure, behaviour, and history keep using this association. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "customer_id")
     private Customer customer;
+
+    /** Cashier-identified returning customer. Not an exposure or scoring subject. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "returning_customer_id")
+    private Customer returningCustomer;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "original_transaction_id")
@@ -194,6 +200,14 @@ public class RetailTransaction {
 
     public void setCustomer(Customer customer) {
         this.customer = customer;
+    }
+
+    public Customer getReturningCustomer() {
+        return returningCustomer;
+    }
+
+    public void setReturningCustomer(Customer returningCustomer) {
+        this.returningCustomer = returningCustomer;
     }
 
     public RetailTransaction getOriginalTransaction() {

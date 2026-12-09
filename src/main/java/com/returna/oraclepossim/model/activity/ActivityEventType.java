@@ -2,6 +2,7 @@ package com.returna.oraclepossim.model.activity;
 
 public enum ActivityEventType {
     RETURN_OPENED,
+    RETURN_CUSTOMER_ASSOCIATED,
     RETURN_LINE_ADDED,
     RETURN_LINE_UPDATED,
     RETURN_LINE_REMOVED,

@@ -2,7 +2,7 @@
 
 Automated tests check that the POS implements the rules it claims. They do not measure how often those rules would catch fraud in a store. The synthetic study in [Simulation evaluation](simulation-evaluation.md) is a separate comparison of scripted labels. A true positive in that study is a scripted fraud label that the policy held or blocked. It is not a confirmed loss.
 
-`./mvnw test` with Java 21 completed with 299 tests, 0 failures, 0 errors, and 0 skipped, across 63 Surefire files. That is the report set under `target/surefire-reports` from that pass. The Phase 7.1 note recorded 276 tests and the Phase 8 note recorded 284. Those are the counts at the end of those passes.
+`./mvnw test` with Java 21 completed with 324 tests, 0 failures, 0 errors, and 0 skipped, across 68 Surefire files. That is the report set under `target/surefire-reports` from that pass. The previous note recorded 299 tests. The Phase 7.1 note recorded 276 tests and the Phase 8 note recorded 284. Those are the counts at the end of those passes.
 
 ## How the suite is organized
 
@@ -17,6 +17,8 @@ Java 21, JUnit 5, Spring Boot test, MockMvc. One Maven reactor builds PosSim. Th
 | Exposure arithmetic | `service/exposure/ExposureMathTest` | Equal to the limit settles. One cent over does not. |
 | Restriction rules | `service/restriction/*Test` | Triggers, grant coverage, and the override that may settle inside a grant |
 | Return workflow | `web/returns/ReturnWorkflowTest` | Open, edit, tender, complete, and the `501` stubs |
+| Returning customer | `web/returns/CustomerAssociationTest`, `CustomerAssociationConcurrencyTest` | Associate, change, and clear an existing customer without moving the purchaser, the price, or the exposure |
+| Returning-customer grants | `web/restriction/ReturningCustomerGrantTest`, `ReturningCustomerGrantConcurrencyTest` | Settlement consumes that grant once. A hold, a denial, and an over-capacity refund do not. |
 | Authorization route | `web/authorization/*`, `authorization/returna/*` | Local approval, agent correlation, timeout, stale id |
 | Exposure through HTTP | `web/exposure/*` | Ceilings, concurrency, failure, durability, the route |
 | Behaviour through HTTP | `web/behaviour/*` | Shadow storage, isolation, binding, evaluation failure |

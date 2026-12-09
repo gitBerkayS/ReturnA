@@ -62,7 +62,8 @@ The intended production environment is not implemented. A deployment that must k
 ```mermaid
 erDiagram
     employees ||--o{ retail_transactions : opens
-    customers ||--o{ retail_transactions : "may be on"
+    customers ||--o{ retail_transactions : "purchaser"
+    customers ||--o{ retail_transactions : "returning customer"
     retail_transactions ||--o{ retail_transaction_lines : contains
     retail_transactions ||--o{ tender_lines : tenders
     products ||--o{ retail_transaction_lines : sells
@@ -116,7 +117,8 @@ Names and constraints below are the JPA mappings. Hibernate may add foreign-key 
 | `store_id`, `register_id`, `business_date`, `occurred_at` | Copied from the sale onto a return. `occurred_at` on a return is the instant the return was opened. |
 | `settled_at` | Set when a refund settles. Null on a sale and on an unsettled return. Exposure does not invent one. |
 | `employee_id` | Required. The employee who opened the return, not the manager who later decides it. |
-| `customer_id` | Nullable. Copied from the sale. The return API cannot change it. |
+| `customer_id` | Nullable. Purchaser copied from the sale when the return is opened. The return API cannot change it. Exposure, behaviour, history, and the activity-event customer use this column. |
+| `returning_customer_id` | Nullable FK to `customers`. Null until a cashier associates one. Not an exposure or scoring subject. |
 | `original_transaction_id` | The sale, for a return |
 
 Unique constraint `uk_receipt_store_register_date` on (`receipt_number`, `store_id`, `register_id`, `business_date`). The dev loader uses that key so a second insert in the same process does not duplicate a sale. Returns leave `receipt_number` null.
@@ -161,22 +163,22 @@ Deleting a transaction cascades to its lines and tenders in JPA. The API does no
 | `idx_activity_outcome_time` | `outcome`, `occurred_at` |
 | `idx_activity_return_type` | `return_transaction_id`, `event_type` |
 
-`evidence` is at most 2000 characters. Types are the `ActivityEventType` enum: return edits, authorization, manager decision, restriction lifecycle, and `AUTHORIZATION_RECOVERED`. These rows are behavioural evidence for tender selection and decision time. They are not the frontend event catalog.
+`evidence` is at most 2000 characters. Types are the `ActivityEventType` enum: return edits, `RETURN_CUSTOMER_ASSOCIATED`, authorization, manager decision, restriction lifecycle, and `AUTHORIZATION_RECOVERED`. `RETURN_CUSTOMER_ASSOCIATED` records a real change of the returning customer and is not read by scoring. The other return-edit, tender, and decision rows are behavioural evidence. They are not the frontend event catalog.
 
 `POST /api/v1/pos-events` writes `pos_event` and its children. The column layout is [Frontend event tables](api/frontend-event-schema.md). The client field `sequence` is column `event_sequence`. `evidence_source` is `CLIENT`. The response field `evidence` is `CLIENT_REPORTED`. Ingest does not take the settlement locks. `activity_events` is a separate log written by the return, review, restriction, and recovery services.
 
 ## Transactions and locks
 
-Lock order for settlement, completion, manager decision, and authorization recovery, implemented in `FinancialLockOrder`:
+Lock order for settlement, completion, customer association, manager decision, and authorization recovery, implemented in `FinancialLockOrder`:
 
-1. Customer, when the return has one. Anonymous returns skip this lock and are not gathered into one customer.
-2. Employees involved, in ascending id. Settlement of a return locks the opener. When restrictions are enforced, the actor is included when that person is not the opener.
+1. Every relevant customer, in ascending id: the purchaser copied onto the return, the sale's customer, the returning customer, and a proposed returning customer. Nulls are skipped. An anonymous return with no returning customer skips this lock and is not gathered into one customer.
+2. Employees involved, in ascending id. Settlement of a return locks the opener. When restrictions are enforced, or when the call is a customer association, the actor is included when that person is not the opener.
 3. Original sale, `SELECT … FOR UPDATE` via `findLockedById`.
-4. The return, then `EntityManager.refresh`, so the status check sees the committed row.
+4. The return, then `EntityManager.refresh`, so the status check sees the committed row. If the purchaser copy or the returning customer is no longer the id from the unlocked read, the call stops before it reserves or decides.
 
 The ids for the earlier locks come from an unlocked read. The return is locked last.
 
-While restrictions are off, item edits lock the sale and then the return. They do not take the customer lock. While restrictions are `enforce`, creation, item edits, tender changes, completion, and manager decisions use the full subject order before the sale.
+While restrictions are off, item edits lock the sale and then the return. They do not take the customer lock. Customer association always uses the full order. While restrictions are `enforce`, creation, item edits, tender changes, completion, and manager decisions use the full subject order before the sale.
 
 A scope grant locks only that subject, customer before employee, and does not lock the return. It cannot settle a return.
 

@@ -1,6 +1,6 @@
 # POS capability gaps
 
-The sections below are required by the cashier sequence and by [Fraud cases](../fraud-cases.md). Customer search and purchase history are implemented as reads. The remaining sections are not implemented. Their `501` routes stay `501`. POS event ingestion records a claim and does not perform any of them.
+The sections below are required by the cashier sequence and by [Fraud cases](../fraud-cases.md). Customer search, purchase history, and associating an existing customer with a receipt-backed return are implemented. The remaining sections are not implemented. Their `501` routes stay `501`. POS event ingestion records a claim and does not perform any of them.
 
 ## Customer search
 
@@ -22,15 +22,13 @@ Fraud cases: [Refund of an item not in purchase history](../fraud-cases.md#refun
 
 ## Customer-associated returns
 
-Required data: `POST /api/v1/returns` copies the customer from the original completed sale. The client cannot send a customer. `PATCH /api/v1/returns/{returnId}` returns `501`. `POST /api/v1/customers` returns `501`, so a cashier cannot create a customer either.
+Implemented for an existing customer on a receipt-backed return. `POST /api/v1/returns` still copies the purchaser from the completed sale and does not accept a customer id. `PATCH /api/v1/returns/{returnId}` sets, replaces, or clears `returningCustomerId`. The contract is [Returns](returns.md#patch-apiv1returnsreturnid). `POST /api/v1/customers` stays `501`, so a cashier cannot create a customer.
 
-API: a later change needs an authenticated update that sets the return's customer from an existing customer id, after the return exists and before it is settled. `customer_attached` may be stored beside that change. The event must not be the change.
+The signed-in employee is the actor. A `customer_attached` event can be stored beside the change and does not perform it. A reported `operatorId` is not the actor. The change is accepted only in `IN_PROGRESS` and `READY_FOR_TENDER`, and only while this return has no `RESERVED` exposure row. A held, denied, completed, or cancelled return stays unchanged.
 
-Authorization: the signed-in employee is the actor. A reported `operatorId` is not. Changing the customer on a return that is already held or settled stays forbidden. A restriction that blocks the cashier still blocks the update.
+The sale, the purchaser copy, quantities, unit prices, and the refund total stay as they were. Exposure and behavioural history stay on the purchaser. A restriction on the purchaser, the current returning customer, the proposed customer, or the cashier blocks the change while enforcement is on. Removing the association does not clear that block.
 
-Financial integrity: the refund total stays the total calculated from the original sale lines. Attaching a customer does not reprice the return and does not consume a reservation.
-
-Fraud cases: [One receipt used with different customers](../fraud-cases.md#one-receipt-used-with-different-customers), [No-receipt refunds on newly created customers](../fraud-cases.md#no-receipt-refunds-on-newly-created-customers), and [No-receipt returns of the same item at different stores](../fraud-cases.md#no-receipt-returns-of-the-same-item-at-different-stores).
+Fraud cases: [One receipt used with different customers](../fraud-cases.md#one-receipt-used-with-different-customers), [No-receipt refunds on newly created customers](../fraud-cases.md#no-receipt-refunds-on-newly-created-customers), and [No-receipt returns of the same item at different stores](../fraud-cases.md#no-receipt-returns-of-the-same-item-at-different-stores). Naming a different returning customer does not add a score. No-receipt returns are still not implemented.
 
 ## Blind returns
 

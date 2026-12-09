@@ -13,6 +13,8 @@ import java.util.List;
 public record ReturnResponse(
         Long returnId,
         Long originalTransactionId,
+        Long originalPurchaserId,
+        Long returningCustomerId,
         TransactionType type,
         TransactionStatus status,
         BigDecimal refundTotal,

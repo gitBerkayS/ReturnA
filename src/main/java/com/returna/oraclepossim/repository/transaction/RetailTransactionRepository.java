@@ -9,6 +9,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -59,6 +61,12 @@ public interface RetailTransactionRepository extends JpaRepository<RetailTransac
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<RetailTransaction> findLockedById(Long id);
+
+    @Query("select c.id from RetailTransaction r left join r.customer c where r.id = :id")
+    Long findCustomerId(@Param("id") Long id);
+
+    @Query("select c.id from RetailTransaction r left join r.returningCustomer c where r.id = :id")
+    Long findReturningCustomerId(@Param("id") Long id);
 
     default List<RetailTransaction> findCompletedReturnsForCustomer(Long customerId, Long excludeReturnId) {
         if (excludeReturnId == null) {

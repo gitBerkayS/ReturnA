@@ -5,13 +5,18 @@ import com.returna.oraclepossim.dto.returns.CreateReturnRequest;
 import com.returna.oraclepossim.dto.returns.ReturnItemResponse;
 import com.returna.oraclepossim.dto.returns.ReturnResponse;
 import com.returna.oraclepossim.dto.returns.UpdateReturnItemRequest;
+import com.returna.oraclepossim.dto.returns.UpdateReturnRequest;
 import com.returna.oraclepossim.exception.RequestValidationException;
+import com.returna.oraclepossim.exception.identity.CustomerNotFoundException;
 import com.returna.oraclepossim.exception.returns.ReturnNotEditableException;
 import com.returna.oraclepossim.exception.returns.ReturnNotFoundException;
 import com.returna.oraclepossim.exception.returns.SaleNotReturnableException;
 import com.returna.oraclepossim.exception.transaction.TransactionNotFoundException;
 import com.returna.oraclepossim.model.activity.ActivityEventType;
 import com.returna.oraclepossim.model.activity.ActivityOutcome;
+import com.returna.oraclepossim.model.exposure.ExposureReservation;
+import com.returna.oraclepossim.model.exposure.ReservationState;
+import com.returna.oraclepossim.model.identity.Customer;
 import com.returna.oraclepossim.model.identity.Employee;
 import com.returna.oraclepossim.model.identity.EmployeeRole;
 import com.returna.oraclepossim.model.transaction.ItemCondition;
@@ -20,6 +25,8 @@ import com.returna.oraclepossim.model.transaction.RetailTransactionLine;
 import com.returna.oraclepossim.model.transaction.ReturnReason;
 import com.returna.oraclepossim.model.transaction.TransactionStatus;
 import com.returna.oraclepossim.model.transaction.TransactionType;
+import com.returna.oraclepossim.repository.exposure.ExposureReservationRepository;
+import com.returna.oraclepossim.repository.identity.CustomerRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionLineRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
 import com.returna.oraclepossim.service.activity.ActivityEventDraft;
@@ -54,11 +61,14 @@ public class ReturnService {
     private final FinancialLockOrder locks;
     private final RestrictionPolicy restrictionPolicy;
     private final RestrictionGuard restrictions;
+    private final CustomerRepository customers;
+    private final ExposureReservationRepository reservations;
 
     public ReturnService(RetailTransactionRepository transactions, RetailTransactionLineRepository lines,
                          ReturnableQuantity quantities, CurrentEmployee currentEmployee,
                          ReturnMapper mapper, ActivityEventRecorder events, EntityManager entityManager,
-                         FinancialLockOrder locks, RestrictionPolicy restrictionPolicy, RestrictionGuard restrictions) {
+                         FinancialLockOrder locks, RestrictionPolicy restrictionPolicy, RestrictionGuard restrictions,
+                         CustomerRepository customers, ExposureReservationRepository reservations) {
         this.transactions = transactions;
         this.lines = lines;
         this.quantities = quantities;
@@ -69,6 +79,8 @@ public class ReturnService {
         this.locks = locks;
         this.restrictionPolicy = restrictionPolicy;
         this.restrictions = restrictions;
+        this.customers = customers;
+        this.reservations = reservations;
     }
 
     @Transactional
@@ -115,6 +127,36 @@ public class ReturnService {
     @Transactional(readOnly = true)
     public ReturnResponse get(Long returnId) {
         return mapper.toResponse(requireReturn(returnId));
+    }
+
+    /**
+     * Sets, replaces, or clears the returning customer. The sale and the purchaser copied onto
+     * the return are left as they are, so exposure and behaviour stay on that purchaser.
+     */
+    @Transactional
+    public ReturnResponse associateCustomer(Long returnId, UpdateReturnRequest request) {
+        if (request == null || !request.returningCustomerPresent()) {
+            throw new RequestValidationException("Provide a returning customer id, or null to clear it");
+        }
+        rejectClientPrice(request.actualUnitPrice(), request.refundTotal());
+        Long proposedId = request.returningCustomerId();
+        if (proposedId != null && customers.findById(proposedId).isEmpty()) {
+            throw new CustomerNotFoundException(proposedId);
+        }
+        Employee actor = currentEmployee.require();
+        RetailTransaction returnTx = locks.lockReturn(returnId, actor.getId(), proposedId);
+        if (!ReturnStatePolicy.canEditItems(returnTx.getStatus()) || exposureReserved(returnId)) {
+            throw new ReturnNotEditableException("Return " + returnId + " can no longer be changed");
+        }
+        restrictions.assertClear(returnTx, actor, null, proposedId);
+        Long previousId = returnTx.getReturningCustomer() == null ? null : returnTx.getReturningCustomer().getId();
+        if (Objects.equals(previousId, proposedId)) {
+            return mapper.toResponse(returnTx);
+        }
+        Customer proposed = proposedId == null ? null : entityManager.getReference(Customer.class, proposedId);
+        returnTx.setReturningCustomer(proposed);
+        recordAssociation(actor, returnTx, previousId, proposedId);
+        return mapper.toResponse(returnTx);
     }
 
     @Transactional(readOnly = true)
@@ -418,6 +460,44 @@ public class ReturnService {
                 null,
                 null,
                 ActivityEvidence.json(evidence)));
+    }
+
+    private boolean exposureReserved(Long returnId) {
+        ExposureReservation reservation = reservations.findByReturnTransactionId(returnId).orElse(null);
+        return reservation != null && reservation.getState() == ReservationState.RESERVED;
+    }
+
+    private void recordAssociation(Employee actor, RetailTransaction returnTx, Long previousId, Long proposedId) {
+        RetailTransaction sale = returnTx.getOriginalTransaction();
+        Long purchaserId = sale == null || sale.getCustomer() == null ? null : sale.getCustomer().getId();
+        events.append(new ActivityEventDraft(
+                ActivityEventType.RETURN_CUSTOMER_ASSOCIATED,
+                actor,
+                returnTx,
+                RefundCalculator.total(returnTx.getLines()),
+                ActivityOutcome.COMMITTED,
+                null,
+                null,
+                associationEvidence(
+                        returnTx.getId(),
+                        sale == null ? null : sale.getId(),
+                        purchaserId,
+                        previousId,
+                        proposedId)));
+    }
+
+    private static String associationEvidence(Long returnId, Long saleId, Long purchaserId, Long previousId,
+                                              Long proposedId) {
+        return "{\"returnId\":" + returnId
+                + ",\"saleId\":" + jsonId(saleId)
+                + ",\"originalPurchaserId\":" + jsonId(purchaserId)
+                + ",\"previousReturningCustomerId\":" + jsonId(previousId)
+                + ",\"returningCustomerId\":" + jsonId(proposedId)
+                + "}";
+    }
+
+    private static String jsonId(Long id) {
+        return id == null ? "null" : Long.toString(id);
     }
 
     private static String plain(BigDecimal value) {

@@ -69,8 +69,9 @@ Blocked while a relevant scope is `ACTIVE`, or `AUTHORIZED` but expired, exhaust
 - `complete` of a `READY_FOR_TENDER` return, before a reservation is claimed.
 - A later `complete` of a `PENDING_MANAGER` return. The body is `SCOPE_RESTRICTED` rather than the generic waiting-for-manager or stop-loss body.
 - Manager `APPROVE`. The return stays `PENDING_MANAGER` and the reservation stays `RESERVED`.
+- Associating, replacing, or clearing the returning customer. The return's association stays as it was.
 
-The check uses the return's customer, the employee who opened it, and the authenticated actor. Another employee cannot finish a restricted customer's return or a restricted employee's open return.
+The check uses the purchaser copied onto the return, the returning customer when one is set, the sale's customer, and the proposed returning customer when the call is an association. It also uses the employee who opened the return and the authenticated actor. Customers are checked in ascending id, then employees in ascending id. Another employee cannot finish a restricted customer's return or a restricted employee's open return. Removing the returning customer does not drop that customer from the check. These checks run for the life of the return: item edits, tender selection, association, `complete`, and manager `APPROVE`. An expired grant and a grant with too little remaining amount block. Settlement consumes every distinct live grant that permitted it, including the returning customer's, by the refund total. A customer who is both purchaser and returning customer is consumed once. A hold, a denial, and a `complete` that stops before settlement do not consume. Exposure is still reserved and settled on the purchaser copy only.
 
 Still allowed:
 
@@ -78,7 +79,7 @@ Still allowed:
 - Public sale lookup.
 - Reading a return, its items, and the manager's held-return list.
 - Manager `DENY`, which releases that return's reservation and does not clear an unrelated restriction.
-- Opening, editing, and tendering a return while a grant is unexpired and still has remaining amount. Those edits do not consume the grant. Settlement does.
+- Opening, editing, and tendering a return while every applicable grant is unexpired and still has remaining amount. Those edits do not consume a grant. Settlement consumes each distinct applicable grant.
 - `complete` of a `READY_FOR_TENDER` return whose total is within every applicable live grant, and whose route `APPROVE` is not held by an uncovered condition.
 - `GET /api/v1/restrictions` for a manager.
 - Stubs that return `501`. They do not mutate, and they are not restriction checks.
@@ -89,9 +90,11 @@ If the restriction insert fails, the decision transaction rolls back. The return
 
 ## Lock order
 
-While enforcement is off, settlement still locks the customer (when there is one), the opener, the sale, and the return. Item edits lock the sale and then the return.
+While enforcement is off, settlement still locks every relevant customer, the opener, the sale, and the return. Item edits lock the sale and then the return. Customer association uses the full order even when enforcement is off, so it cannot deadlock with settlement.
 
-While enforcement is on, creation, item edits, tender changes, `complete`, and manager decisions lock the customer, then every involved employee id in ascending order (opener and actor), then the sale, then the return. The restriction row is written inside the settlement transaction that already holds those locks. A scope decision locks only that subject and does not lock the return. Recovery of an abandoned authorization uses the full order, so it cannot commit beside settlement. The unique key on `(scope_type, subject_id)` is the backstop. A unique violation rolls the decision back. It is not caught and ignored.
+While enforcement is on, creation, item edits, tender changes, `complete`, customer association, and manager decisions lock every relevant customer in ascending id, then every involved employee id in ascending order (opener and actor), then the sale, then the return. Relevant customers are the purchaser copied onto the return, the sale's customer, the returning customer, and a proposed returning customer. The restriction row is written inside the settlement transaction that already holds those locks. A scope decision locks only that subject and does not lock the return. Recovery of an abandoned authorization uses the full order, so it cannot commit beside settlement. The unique key on `(scope_type, subject_id)` is the backstop. A unique violation rolls the decision back. It is not caught and ignored.
+
+The customer ids are read before those locks. After the return lock, the return is refreshed. If the purchaser copy or the returning customer is no longer that id, the call stops with `409` and message `The return customer changed before this operation could continue`. It does not reserve or decide against the stale identity.
 
 ## API
 

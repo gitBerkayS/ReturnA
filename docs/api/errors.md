@@ -59,7 +59,7 @@ A later `complete` on a return already held for financial exposure is `409`. The
 
 ## Scope restriction
 
-A blocked create, item change, tender change, completion, or manager `APPROVE` is `409` when persistent restriction enforcement is on and a relevant customer or employee is restricted. The body is not the Spring error envelope. `restrictionId` is present for a manager and omitted for a cashier. Scores and exposure amounts are not included.
+A blocked create, item change, tender change, returning-customer association, completion, or manager `APPROVE` is `409` when persistent restriction enforcement is on and a relevant customer or employee is restricted. Association checks the purchaser, the current returning customer, the proposed customer, and the employees. The body is not the Spring error envelope. `restrictionId` is present for a manager and omitted for a cashier. Scores and exposure amounts are not included.
 
 ```json
 {

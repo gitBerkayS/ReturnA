@@ -45,13 +45,20 @@ public class RestrictionGuard {
      *               Null allows a non-settling edit while any remaining grant is still live.
      */
     public void assertClear(RetailTransaction returnTx, Employee actor, BigDecimal amount) {
+        assertClear(returnTx, actor, amount, null);
+    }
+
+    /**
+     * Also checks a customer who is not yet stored on the return, such as a proposed
+     * returning customer. Customers are checked in ascending id order, then employees.
+     */
+    public void assertClear(RetailTransaction returnTx, Employee actor, BigDecimal amount, Long proposedCustomerId) {
         if (!policy.enabled() || returnTx == null) {
             return;
         }
-        Long customerId = returnTx.getCustomer() == null ? null : returnTx.getCustomer().getId();
         Long openerId = returnTx.getEmployee() == null ? null : returnTx.getEmployee().getId();
         Long actorId = actor == null ? null : actor.getId();
-        throwIfRestricted(blocking(customerId, openerId, actorId, amount), actor);
+        throwIfRestricted(blocking(customerIds(returnTx, proposedCustomerId), openerId, actorId, amount), actor);
     }
 
     public void assertClear(Customer customer, Employee actor) {
@@ -63,11 +70,42 @@ public class RestrictionGuard {
         throwIfRestricted(blocking(customerId, null, actorId, null), actor);
     }
 
+    /** Purchaser, returning customer, sale customer, and an optional proposed id. Duplicates collapse. */
+    static TreeSet<Long> customerIds(RetailTransaction returnTx, Long proposedCustomerId) {
+        TreeSet<Long> customerIds = new TreeSet<>();
+        addCustomer(customerIds, returnTx.getCustomer());
+        addCustomer(customerIds, returnTx.getReturningCustomer());
+        if (returnTx.getOriginalTransaction() != null) {
+            addCustomer(customerIds, returnTx.getOriginalTransaction().getCustomer());
+        }
+        if (proposedCustomerId != null) {
+            customerIds.add(proposedCustomerId);
+        }
+        return customerIds;
+    }
+
+    private static void addCustomer(TreeSet<Long> customerIds, Customer customer) {
+        if (customer != null && customer.getId() != null) {
+            customerIds.add(customer.getId());
+        }
+    }
+
     private List<OperationalRestriction> blocking(Long customerId, Long openerId, Long actorId, BigDecimal amount) {
-        List<OperationalRestriction> hits = new ArrayList<>(3);
-        BigDecimal money = amount == null ? null : RefundCalculator.money(amount);
+        TreeSet<Long> customerIds = new TreeSet<>();
         if (customerId != null) {
-            blocking(RestrictionScope.CUSTOMER, customerId, money).ifPresent(hits::add);
+            customerIds.add(customerId);
+        }
+        return blocking(customerIds, openerId, actorId, amount);
+    }
+
+    private List<OperationalRestriction> blocking(TreeSet<Long> customerIds, Long openerId, Long actorId,
+                                                  BigDecimal amount) {
+        List<OperationalRestriction> hits = new ArrayList<>();
+        BigDecimal money = amount == null ? null : RefundCalculator.money(amount);
+        if (customerIds != null) {
+            for (Long customerId : customerIds) {
+                blocking(RestrictionScope.CUSTOMER, customerId, money).ifPresent(hits::add);
+            }
         }
         TreeSet<Long> employeeIds = new TreeSet<>();
         if (openerId != null) {

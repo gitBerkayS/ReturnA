@@ -21,7 +21,7 @@ stateDiagram-v2
     PENDING_MANAGER --> DENIED: manager DENY
 ```
 
-Item edits are allowed in `IN_PROGRESS` and `READY_FOR_TENDER`. Tender selection is allowed only in `READY_FOR_TENDER`. `complete` is accepted from `READY_FOR_TENDER` and, as a retry, from `PENDING_AUTHORIZATION`. `POST /api/v1/returns/{returnId}/cancel` exists and returns `501`. It is not the recovery path.
+Item edits and returning-customer association are allowed in `IN_PROGRESS` and `READY_FOR_TENDER`. Association also requires that this return has no `RESERVED` exposure row. Tender selection is allowed only in `READY_FOR_TENDER`. `complete` is accepted from `READY_FOR_TENDER` and, as a retry, from `PENDING_AUTHORIZATION`. `POST /api/v1/returns/{returnId}/cancel` exists and returns `501`. It is not the recovery path.
 
 A later `complete` of `PENDING_MANAGER` does not run the route. `RestrictionGuard` runs first. If a restriction blocks the amount, the response is `409` with `code` `SCOPE_RESTRICTED`. If the scope does not block and a stop-loss snapshot exists, the response is `409` with `code` `STOP_LOSS`. Otherwise the response is `409` with message `Return is waiting for manager review`.
 
@@ -112,7 +112,7 @@ A grant is one amount, one scope, one cycle, and one expiry. The server writes `
 
 Authorizing the scope locks the subject and does not settle a held return. A manager cannot authorize their own employee restriction. A customer id that happens to equal the manager's employee id is not that case.
 
-While a relevant scope blocks, the POS refuses return creation, item edits, tender changes, `complete` of a `READY_FOR_TENDER` return, a later `complete` of `PENDING_MANAGER`, and manager `APPROVE`. Login, reads, manager `DENY`, and the `501` stubs stay available. The `409` body is in [Restrictions](restrictions.md#api).
+While a relevant scope blocks, the POS refuses return creation, item edits, tender changes, returning-customer association, `complete` of a `READY_FOR_TENDER` return, a later `complete` of `PENDING_MANAGER`, and manager `APPROVE`. The customers are the purchaser, the current returning customer, the sale's customer, and a proposed returning customer. Login, reads, manager `DENY`, and the `501` stubs stay available. The `409` body is in [Restrictions](restrictions.md#api).
 
 A `complete` that is already `PENDING_AUTHORIZATION` is not rejected in prepare. Apply settles only when the version matches, the status is still `PENDING_AUTHORIZATION`, and every applicable restriction is covered by a live grant.
 
@@ -131,6 +131,7 @@ Activity rows are written in the same transaction as the change they describe, e
 | Event | When |
 | --- | --- |
 | `RETURN_OPENED`, line added, updated, removed, `RETURN_TENDER_SELECTED` | The corresponding edit |
+| `RETURN_CUSTOMER_ASSOCIATED` | The returning customer actually changed. No row when the id is unchanged. Not a scoring input. |
 | `AUTHORIZATION_ATTEMPTED` | Prepare commits `PENDING_AUTHORIZATION` |
 | `AUTHORIZATION_DECIDED` | Apply commits a verdict |
 | `AUTHORIZATION_REJECTED` | Stale version or quantity failure |

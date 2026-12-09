@@ -81,12 +81,15 @@ public class ReturnMapper {
                     tenderLine.getType(),
                     RefundCalculator.money(tenderLine.getAmount()));
         }
-        Long originalId = returnTx.getOriginalTransaction() == null
-                ? null
-                : returnTx.getOriginalTransaction().getId();
+        RetailTransaction sale = returnTx.getOriginalTransaction();
+        Long originalId = sale == null ? null : sale.getId();
+        Long purchaserId = sale == null || sale.getCustomer() == null ? null : sale.getCustomer().getId();
+        Long returningId = returnTx.getReturningCustomer() == null ? null : returnTx.getReturningCustomer().getId();
         return new ReturnResponse(
                 returnTx.getId(),
                 originalId,
+                purchaserId,
+                returningId,
                 returnTx.getType(),
                 returnTx.getStatus(),
                 RefundCalculator.money(total),

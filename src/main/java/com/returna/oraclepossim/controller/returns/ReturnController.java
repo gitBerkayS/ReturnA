@@ -4,6 +4,7 @@ import com.returna.oraclepossim.dto.returns.AuthorizationRecoveryRequest;
 import com.returna.oraclepossim.dto.returns.CreateReturnRequest;
 import com.returna.oraclepossim.dto.returns.ReturnResponse;
 import com.returna.oraclepossim.dto.returns.SelectTenderRequest;
+import com.returna.oraclepossim.dto.returns.UpdateReturnRequest;
 import com.returna.oraclepossim.dto.review.ManagerDecisionRequest;
 import com.returna.oraclepossim.service.returns.AuthorizationRecoveryService;
 import com.returna.oraclepossim.service.returns.ReturnService;
@@ -57,8 +58,8 @@ public class ReturnController {
     }
 
     @PatchMapping("/{returnId}")
-    public ResponseEntity<Void> update(@PathVariable Long returnId) {
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    public ReturnResponse update(@PathVariable Long returnId, @RequestBody UpdateReturnRequest request) {
+        return returnService.associateCustomer(returnId, request);
     }
 
     @PostMapping("/{returnId}/cancel")
