@@ -5,6 +5,7 @@ import java.util.List;
 
 public record ReturnAuthorizationContext(
         Long returnId,
+        Long version,
         Long originalTransactionId,
         String employeeUsername,
         BigDecimal refundTotal,

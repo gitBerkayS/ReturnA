@@ -15,7 +15,9 @@ public final class ReturnStatePolicy {
         return status == TransactionStatus.READY_FOR_TENDER;
     }
 
-    public static boolean canComplete(TransactionStatus status) {
-        return status == TransactionStatus.READY_FOR_TENDER;
+    /** A first attempt, or a retry of one still waiting on the route. */
+    public static boolean canAttemptAuthorization(TransactionStatus status) {
+        return status == TransactionStatus.READY_FOR_TENDER
+                || status == TransactionStatus.PENDING_AUTHORIZATION;
     }
 }

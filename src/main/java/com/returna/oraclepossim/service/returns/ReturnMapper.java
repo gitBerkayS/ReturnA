@@ -89,6 +89,7 @@ public class ReturnMapper {
         }).toList();
         return new ReturnAuthorizationContext(
                 returnTx.getId(),
+                returnTx.getVersion(),
                 returnTx.getOriginalTransaction() == null ? null : returnTx.getOriginalTransaction().getId(),
                 returnTx.getEmployee().getUsername(),
                 RefundCalculator.money(refundTotal),

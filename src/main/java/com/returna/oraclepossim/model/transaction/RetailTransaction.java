@@ -104,6 +104,10 @@ public class RetailTransaction {
         return id;
     }
 
+    public Long getVersion() {
+        return version;
+    }
+
     public TransactionType getType() {
         return type;
     }
