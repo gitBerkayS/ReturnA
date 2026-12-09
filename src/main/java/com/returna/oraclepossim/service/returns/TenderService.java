@@ -20,6 +20,8 @@ import com.returna.oraclepossim.model.transaction.TransactionType;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
 import com.returna.oraclepossim.repository.transaction.TenderLineRepository;
 import com.returna.oraclepossim.service.activity.ActivityEventDraft;
+import com.returna.oraclepossim.service.exposure.ExposureService;
+import com.returna.oraclepossim.service.exposure.FinancialLockOrder;
 import com.returna.oraclepossim.service.activity.ActivityEventRecorder;
 import com.returna.oraclepossim.service.activity.ActivityEvidence;
 import com.returna.oraclepossim.service.identity.CurrentEmployee;
@@ -46,11 +48,14 @@ public class TenderService {
     private final ReturnMapper mapper;
     private final TenderAuthorizationRouter authorization;
     private final ActivityEventRecorder events;
+    private final FinancialLockOrder locks;
+    private final ExposureService exposure;
     private final TransactionTemplate transactionsTemplate;
 
     public TenderService(RetailTransactionRepository transactions, TenderLineRepository tenders,
                          ReturnService returns, CurrentEmployee currentEmployee, ReturnMapper mapper,
                          TenderAuthorizationRouter authorization, ActivityEventRecorder events,
+                         FinancialLockOrder locks, ExposureService exposure,
                          PlatformTransactionManager transactionManager) {
         this.transactions = transactions;
         this.tenders = tenders;
@@ -59,6 +64,8 @@ public class TenderService {
         this.mapper = mapper;
         this.authorization = authorization;
         this.events = events;
+        this.locks = locks;
+        this.exposure = exposure;
         this.transactionsTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -72,7 +79,7 @@ public class TenderService {
         if (request == null || request.tenderType() == null) {
             throw new RequestValidationException("Tender type is required");
         }
-        RetailTransaction returnTx = requireReturn(returnId);
+        RetailTransaction returnTx = locks.lockReturn(returnId);
         if (!ReturnStatePolicy.canSelectTender(returnTx.getStatus())) {
             throw new ReturnNotEditableException("Add items before selecting a refund tender");
         }
@@ -135,7 +142,7 @@ public class TenderService {
     }
 
     private ReturnAuthorizationContext prepare(Long returnId) {
-        RetailTransaction returnTx = lockReturn(returnId);
+        RetailTransaction returnTx = locks.lockReturn(returnId);
         rejectTerminalStatus(returnTx);
         if (!ReturnStatePolicy.canAttemptAuthorization(returnTx.getStatus())) {
             throw new ReturnCompletionException("Return is not ready to complete");
@@ -152,6 +159,8 @@ public class TenderService {
             throw new RequestValidationException("Refund total must be greater than zero");
         }
         replaceTender(returnTx, returnTx.getTenderLines().get(0).getType(), total);
+        // Claim capacity before the route runs. A retry of the same attempt reuses this row.
+        exposure.reserve(returnTx, total);
         boolean startingAttempt = returnTx.getStatus() == TransactionStatus.READY_FOR_TENDER;
         if (startingAttempt) {
             returnTx.setStatus(TransactionStatus.PENDING_AUTHORIZATION);
@@ -162,7 +171,7 @@ public class TenderService {
     }
 
     private ApplyResult apply(Long returnId, Long expectedVersion, AuthorizationResult result) {
-        RetailTransaction returnTx = lockReturn(returnId);
+        RetailTransaction returnTx = locks.lockReturn(returnId);
         if (expectedVersion == null || !expectedVersion.equals(returnTx.getVersion())
                 || returnTx.getStatus() != TransactionStatus.PENDING_AUTHORIZATION) {
             if (returnTx.getStatus() == TransactionStatus.PENDING_AUTHORIZATION) {
@@ -176,20 +185,24 @@ public class TenderService {
         try {
             returns.assertQuantitiesStillReturnable(returnTx);
         } catch (RequestValidationException ex) {
+            exposure.release(returnTx);
             recordAuthorizationRejection(returnTx, "QUANTITY");
             returnTx.setStatus(TransactionStatus.READY_FOR_TENDER);
             transactions.save(returnTx);
             return ApplyResult.rejected(ex.getMessage());
         }
         BigDecimal total = RefundCalculator.total(returnTx.getLines());
+        exposure.alignReservedAmount(returnTx, total);
         ActivityOutcome outcome;
         switch (result.decision()) {
             case APPROVE -> {
+                exposure.settle(returnTx, total);
                 returnTx.getTenderLines().get(0).setAmount(total);
                 returnTx.setStatus(TransactionStatus.COMPLETED);
                 outcome = ActivityOutcome.APPROVED;
             }
             case DENY -> {
+                exposure.release(returnTx);
                 returnTx.setStatus(TransactionStatus.DENIED);
                 outcome = ActivityOutcome.DENIED;
             }

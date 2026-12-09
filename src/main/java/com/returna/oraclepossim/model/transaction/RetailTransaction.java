@@ -18,6 +18,7 @@ import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,6 +59,9 @@ public class RetailTransaction {
 
     @Column(nullable = false)
     private LocalDate businessDate;
+
+    /** Set when the refund settles. Null on historical completions; exposure does not invent one. */
+    private Instant settledAt;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "employee_id", nullable = false)
@@ -154,6 +158,14 @@ public class RetailTransaction {
 
     public void setBusinessDate(LocalDate businessDate) {
         this.businessDate = businessDate;
+    }
+
+    public Instant getSettledAt() {
+        return settledAt;
+    }
+
+    public void setSettledAt(Instant settledAt) {
+        this.settledAt = settledAt;
     }
 
     public Employee getEmployee() {

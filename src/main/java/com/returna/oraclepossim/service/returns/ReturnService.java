@@ -20,6 +20,7 @@ import com.returna.oraclepossim.model.transaction.ReturnReason;
 import com.returna.oraclepossim.model.transaction.TenderLine;
 import com.returna.oraclepossim.model.transaction.TransactionStatus;
 import com.returna.oraclepossim.model.transaction.TransactionType;
+import com.returna.oraclepossim.repository.exposure.ExposureReservationRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionLineRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
 import com.returna.oraclepossim.repository.transaction.TenderLineRepository;
@@ -44,16 +45,18 @@ public class ReturnService {
     private final RetailTransactionRepository transactions;
     private final RetailTransactionLineRepository lines;
     private final TenderLineRepository tenders;
+    private final ExposureReservationRepository reservations;
     private final CurrentEmployee currentEmployee;
     private final ReturnMapper mapper;
     private final ActivityEventRecorder events;
 
     public ReturnService(RetailTransactionRepository transactions, RetailTransactionLineRepository lines,
-                         TenderLineRepository tenders, CurrentEmployee currentEmployee, ReturnMapper mapper,
-                         ActivityEventRecorder events) {
+                         TenderLineRepository tenders, ExposureReservationRepository reservations,
+                         CurrentEmployee currentEmployee, ReturnMapper mapper, ActivityEventRecorder events) {
         this.transactions = transactions;
         this.lines = lines;
         this.tenders = tenders;
+        this.reservations = reservations;
         this.currentEmployee = currentEmployee;
         this.mapper = mapper;
         this.events = events;
@@ -287,23 +290,17 @@ public class ReturnService {
     }
 
     private BigDecimal remainingQuantity(RetailTransactionLine original, Long currentReturnId, Long excludeLineId) {
-        BigDecimal used = lines.findByOriginalSaleLineId(original.getId()).stream()
-                .filter(line -> excludeLineId == null || !excludeLineId.equals(line.getId()))
-                .filter(line -> countsTowardReturnedQuantity(line, currentReturnId))
-                .map(RetailTransactionLine::getQuantity)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        return original.getQuantity().subtract(used);
+        BigDecimal consumed = lines.sumAppliedQuantity(original.getId(), currentReturnId, excludeLineId);
+        if (currentReturnId != null) {
+            consumed = consumed.add(reservedQuantity(original.getId(), currentReturnId));
+        }
+        return original.getQuantity().subtract(consumed);
     }
 
-    private boolean countsTowardReturnedQuantity(RetailTransactionLine line, Long currentReturnId) {
-        RetailTransaction owner = line.getTransaction();
-        if (owner.getType() != TransactionType.RETURN) {
-            return false;
-        }
-        if (owner.getId().equals(currentReturnId)) {
-            return true;
-        }
-        return owner.getStatus() == TransactionStatus.COMPLETED;
+    /** Other returns with a RESERVED exposure claim. This return's own lines are already in the applied sum. */
+    private BigDecimal reservedQuantity(Long saleLineId, Long currentReturnId) {
+        return reservations.findReservedQuantities(saleLineId, currentReturnId).stream()
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private boolean alreadySelected(RetailTransaction returnTx, Long originalSaleLineId, Long excludeLineId) {

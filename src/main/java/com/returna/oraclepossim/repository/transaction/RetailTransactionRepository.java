@@ -41,4 +41,8 @@ public interface RetailTransactionRepository extends JpaRepository<RetailTransac
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select transaction from RetailTransaction transaction where transaction.id = :id")
     Optional<RetailTransaction> lockById(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select transaction from RetailTransaction transaction where transaction.id = :id")
+    Optional<RetailTransaction> findLockedById(@Param("id") Long id);
 }
