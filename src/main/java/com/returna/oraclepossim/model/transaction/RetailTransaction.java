@@ -1,0 +1,186 @@
+package com.returna.oraclepossim.model.transaction;
+
+import com.returna.oraclepossim.model.identity.Customer;
+import com.returna.oraclepossim.model.identity.Employee;
+
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(
+        name = "retail_transactions",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_receipt_store_register_date",
+                columnNames = {"receipt_number", "store_id", "register_id", "business_date"}
+        )
+)
+public class RetailTransaction {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Version
+    private Long version;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    private TransactionType type;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 32)
+    private TransactionStatus status;
+
+    @Column(length = 64)
+    private String receiptNumber;
+
+    @Column(nullable = false, length = 32)
+    private String storeId;
+
+    @Column(nullable = false, length = 32)
+    private String registerId;
+
+    @Column(nullable = false)
+    private LocalDate businessDate;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "employee_id", nullable = false)
+    private Employee employee;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "customer_id")
+    private Customer customer;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "original_transaction_id")
+    private RetailTransaction originalTransaction;
+
+    @OneToMany(mappedBy = "transaction", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<RetailTransactionLine> lines = new ArrayList<>();
+
+    @OneToMany(mappedBy = "transaction", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<TenderLine> tenderLines = new ArrayList<>();
+
+    protected RetailTransaction() {
+    }
+
+    public RetailTransaction(TransactionType type, TransactionStatus status, String storeId, String registerId,
+                             LocalDate businessDate, Employee employee) {
+        this.type = type;
+        this.status = status;
+        this.storeId = storeId;
+        this.registerId = registerId;
+        this.businessDate = businessDate;
+        this.employee = employee;
+    }
+
+    public void addLine(RetailTransactionLine line) {
+        getLines().add(line);
+        line.setTransaction(this);
+    }
+
+    public void addTenderLine(TenderLine tenderLine) {
+        getTenderLines().add(tenderLine);
+        tenderLine.setTransaction(this);
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public TransactionType getType() {
+        return type;
+    }
+
+    public void setType(TransactionType type) {
+        this.type = type;
+    }
+
+    public TransactionStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(TransactionStatus status) {
+        this.status = status;
+    }
+
+    public String getReceiptNumber() {
+        return receiptNumber;
+    }
+
+    public void setReceiptNumber(String receiptNumber) {
+        this.receiptNumber = receiptNumber;
+    }
+
+    public String getStoreId() {
+        return storeId;
+    }
+
+    public void setStoreId(String storeId) {
+        this.storeId = storeId;
+    }
+
+    public String getRegisterId() {
+        return registerId;
+    }
+
+    public void setRegisterId(String registerId) {
+        this.registerId = registerId;
+    }
+
+    public LocalDate getBusinessDate() {
+        return businessDate;
+    }
+
+    public void setBusinessDate(LocalDate businessDate) {
+        this.businessDate = businessDate;
+    }
+
+    public Employee getEmployee() {
+        return employee;
+    }
+
+    public void setEmployee(Employee employee) {
+        this.employee = employee;
+    }
+
+    public Customer getCustomer() {
+        return customer;
+    }
+
+    public void setCustomer(Customer customer) {
+        this.customer = customer;
+    }
+
+    public RetailTransaction getOriginalTransaction() {
+        return originalTransaction;
+    }
+
+    public void setOriginalTransaction(RetailTransaction originalTransaction) {
+        this.originalTransaction = originalTransaction;
+    }
+
+    public List<RetailTransactionLine> getLines() {
+        return lines;
+    }
+
+    public List<TenderLine> getTenderLines() {
+        return tenderLines;
+    }
+}
