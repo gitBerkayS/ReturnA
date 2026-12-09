@@ -1,0 +1,574 @@
+{
+  "title": "Current POS implemented action context",
+  "version": 1,
+  "scope": "Only events and interactions currently implemented by the Fake POS.",
+  "future_features_included": false,
+  "common_event_context": {
+    "eventId": "unique event identifier",
+    "occurredAt": "UTC timestamp",
+    "sequence": "global event sequence number",
+    "returnSessionId": "active return session identifier or null",
+    "returnSequence": "event sequence within the return session or null",
+    "transactionId": "current transaction identifier",
+    "actor": {
+      "id": null,
+      "role": "cashier",
+      "identitySource": "demo-placeholder-not-authenticated"
+    },
+    "screen": "current POS screen identifier",
+    "source": "fake-pos",
+    "details": "event-specific fields",
+    "persisted": "whether local browser persistence succeeded",
+    "batchId": "event batch identifier: counting starts at page load and resets when the tender amount is confirmed",
+    "batchSequence": "event number within the batch, from 1"
+  },
+  "global_context_limitations": {
+    "real_user_id": false,
+    "real_manager_id": false,
+    "weather": false,
+    "hair_type": false,
+    "device_or_register_identity": false,
+    "explicit_user_intent": false,
+    "previousEventId": false,
+    "backend_acknowledgement": false,
+    "server_timestamp": false,
+    "raw_sensitive_values": false,
+    "previous_actions": "reconstructable from sequence, timestamps, screens, and event history; no direct previousEventId field",
+    "pre_sign_on_actor": "actor.id is null and identitySource is demo-placeholder-not-authenticated",
+    "post_sign_on_actor": "actor.id is the signed-in employee ID and identitySource is demo-login-not-authenticated",
+    "password_capture": "password values and password lengths are never recorded"
+  },
+  "events": [
+    {
+      "event": "sign_on_id_submitted",
+      "implemented": true,
+      "details": ["employeeId", "result"],
+      "current_results": ["recognized", "unrecognized"]
+    },
+    {
+      "event": "sign_on_completed",
+      "implemented": true,
+      "details": ["employeeId"]
+    },
+    {
+      "event": "sign_on_failed",
+      "implemented": true,
+      "details": ["stage", "reason"],
+      "current_stages": ["employee_id", "password"],
+      "current_reasons": ["invalid_employee_id", "invalid_password"],
+      "privacy": "Password value and password length are never recorded."
+    },
+    {
+      "event": "sign_on_cancelled",
+      "implemented": true,
+      "details": ["stage"]
+    },
+    {
+      "event": "commissioned_associate_selected",
+      "implemented": true,
+      "details": ["associateId", "associateName"]
+    },
+    {
+      "event": "return_started",
+      "implemented": true,
+      "details": ["returnPath"],
+      "notes": "Starts a return session. Current returnPath begins as not-yet-selected."
+    },
+    {
+      "event": "screen_transition",
+      "implemented": true,
+      "details": ["from", "to"],
+      "notes": "Records the previous and next POS screen."
+    },
+    {
+      "event": "return_mode_exited",
+      "implemented": true,
+      "details": ["returnLinesRemainInTransaction"],
+      "notes": "Records whether return lines remain after leaving return mode."
+    },
+    {
+      "event": "transaction_cancelled",
+      "implemented": true,
+      "details": ["cartLineCount", "returnLineCount"]
+    },
+    {
+      "event": "return_session_ended",
+      "implemented": true,
+      "details": ["status", "reason"],
+      "current_statuses": ["cancelled", "completed", "interrupted"]
+    },
+    {
+      "event": "return_session_interrupted",
+      "implemented": true,
+      "details": ["reason"],
+      "current_reasons": ["cashier_cancelled_transaction", "simulation_restarted", "page_closed_or_reloaded", "previous_page_ended_without_close", "new_return_started_before_previous_closed"]
+    },
+    {
+      "event": "simulation_restarted",
+      "implemented": true,
+      "details": ["cartLineCount"]
+    },
+    {
+      "event": "event_history_exported",
+      "implemented": true,
+      "details": ["exportedEventCount"]
+    },
+    {
+      "event": "customer_search_submitted",
+      "implemented": true,
+      "details": ["criteriaFields", "country"],
+      "privacy": "Actual customer search values are not recorded."
+    },
+    {
+      "event": "customer_search_completed",
+      "implemented": true,
+      "details": ["criteriaFields", "country", "resultCount"],
+      "privacy": "Actual customer search values are not recorded."
+    },
+    {
+      "event": "customer_result_selected",
+      "implemented": true,
+      "details": ["customerId", "resultIndex"]
+    },
+    {
+      "event": "customer_profile_viewed",
+      "implemented": true,
+      "details": ["customerId", "activityCount"]
+    },
+    {
+      "event": "customer_attached",
+      "implemented": true,
+      "details": ["customerId", "replacedCustomerId", "changedDuringTransaction"]
+    },
+    {
+      "event": "customer_created",
+      "implemented": true,
+      "details": ["customerId", "country", "createdFromReturnFlow"],
+      "privacy": "Customer form contents are not copied into the event."
+    },
+    {
+      "event": "customer_search_country_changed",
+      "implemented": true,
+      "details": ["before", "after"]
+    },
+    {
+      "event": "proof_type_selected",
+      "implemented": true,
+      "details": ["choice"],
+      "current_choices": ["receipt_or_other_proof", "blind_return"]
+    },
+    {
+      "event": "sale_lookup_submitted",
+      "implemented": true,
+      "details": ["lookupMethod", "fieldsPresent"],
+      "current_lookup_methods": ["transaction_barcode", "ticket_details", "payment_card", "serial_number"],
+      "privacy": "Raw barcode, ticket, card, and serial values are not recorded."
+    },
+    {
+      "event": "sale_lookup_rejected",
+      "implemented": true,
+      "details": ["lookupMethod", "reason"],
+      "current_reasons": ["partial_ticket_details", "invalid_card_lookup_input", "missing_lookup_criteria"]
+    },
+    {
+      "event": "sale_lookup_completed",
+      "implemented": true,
+      "details_on_match": ["lookupMethod", "result", "receiptId", "receiptAgeDays", "eligibleLineCount"],
+      "details_on_no_match": ["lookupMethod", "result"],
+      "current_results": ["match", "no_match"]
+    },
+    {
+      "event": "receipt_customer_mismatch",
+      "implemented": true,
+      "details": ["receiptId", "attachedCustomerId"]
+    },
+    {
+      "event": "receipt_return_blocked",
+      "implemented": true,
+      "details": ["receiptId", "reason"],
+      "current_reasons": ["all_lines_already_returned"]
+    },
+    {
+      "event": "return_window_override_requested",
+      "implemented": true,
+      "details": ["receiptId", "receiptAgeDays", "windowDays"]
+    },
+    {
+      "event": "return_window_override_result",
+      "implemented": true,
+      "details": ["receiptId", "result", "verification"],
+      "current_results": ["approved", "rejected"],
+      "current_verification": "demo_pin",
+      "privacy": "The PIN itself is not recorded."
+    },
+    {
+      "event": "product_scan_submitted",
+      "implemented": true,
+      "details": ["queryLength", "screen"],
+      "privacy": "Raw barcode or item input is not recorded."
+    },
+    {
+      "event": "product_lookup_completed",
+      "implemented": true,
+      "details_on_match": ["result", "itemId", "unitPrice"],
+      "details_on_no_match": ["result", "queryLength"],
+      "current_results": ["match", "no_match"]
+    },
+    {
+      "event": "sale_line_added",
+      "implemented": true,
+      "details": ["itemId", "quantity", "unitPrice"]
+    },
+    {
+      "event": "purchase_history_match",
+      "implemented": true,
+      "details": ["itemId", "customerId"]
+    },
+    {
+      "event": "purchase_history_miss",
+      "implemented": true,
+      "details": ["itemId", "customerId", "confirmationRequired"]
+    },
+    {
+      "event": "not_in_history_return_confirmed",
+      "implemented": true,
+      "details": ["itemId", "confirmed"],
+      "current_values": [true, false]
+    },
+    {
+      "event": "receipt_item_selection_changed",
+      "implemented": true,
+      "details": ["receiptId", "itemId", "selected"],
+      "notes": "Covers both selection and deselection."
+    },
+    {
+      "event": "receipt_item_selected_by_id",
+      "implemented": true,
+      "details": ["receiptId", "itemId"]
+    },
+    {
+      "event": "receipt_return_selection_mode",
+      "implemented": true,
+      "details": ["mode", "selectedLineCount"],
+      "current_modes": ["selected_lines", "all_eligible_lines"]
+    },
+    {
+      "event": "field_edited",
+      "implemented": true,
+      "details": ["field", "editNumberForField", "inputType", "valueRedacted"],
+      "numeric_fields": ["before", "after"],
+      "redacted_fields": ["customer_form", "comment", "PIN", "card", "serial", "ticket", "barcode"],
+      "redacted_field_details": ["beforeLength", "afterLength"]
+    },
+    {
+      "event": "receipt_quantity_validation_failed",
+      "implemented": true,
+      "details": ["receiptId", "itemId", "requestedQuantity", "maximumEligible"]
+    },
+    {
+      "event": "receipt_return_quantities_confirmed",
+      "implemented": true,
+      "details": ["receiptId", "items", "totalQuantity"],
+      "item_details": ["itemId", "quantity"]
+    },
+    {
+      "event": "return_reason_option_selected",
+      "implemented": true,
+      "details": ["reasonCode"]
+    },
+    {
+      "event": "return_reason_selected",
+      "implemented": true,
+      "details": ["reasonCode", "itemId", "returnPath"]
+    },
+    {
+      "event": "return_comment_saved",
+      "implemented": true,
+      "details": ["itemId", "provided", "characterCount", "commentTextCaptured"],
+      "commentTextCaptured": false
+    },
+    {
+      "event": "price_lookup_completed",
+      "implemented": true,
+      "details": ["itemId", "result", "unitPrice"]
+    },
+    {
+      "event": "price_override_rejected",
+      "implemented": true,
+      "details": ["itemId", "reason"],
+      "current_reasons": ["non_positive_price"]
+    },
+    {
+      "event": "price_override_applied",
+      "implemented": true,
+      "details": ["itemId", "beforeUnitPrice", "afterUnitPrice", "changeAmount", "justificationCaptured"],
+      "justificationCaptured": false
+    },
+    {
+      "event": "return_line_added",
+      "implemented": true,
+      "details": ["itemId", "quantity", "unitRefundPrice", "priceSource", "reasonCode", "returnPath", "receiptId"],
+      "notes": "receiptId applies to receipt returns; reasonCode and returnPath apply to blind returns as appropriate."
+    },
+    {
+      "event": "tender_started",
+      "implemented": true,
+      "details": ["returnLineCount", "refundAmount"]
+    },
+    {
+      "event": "tender_option_selected",
+      "implemented": true,
+      "details": ["tenderType"],
+      "notes": "Selection is recorded even when the selected tender is not fully wired up."
+    },
+    {
+      "event": "tender_authorization_result",
+      "implemented": true,
+      "details": ["tenderType", "result"],
+      "current_result": "simulated_failure"
+    },
+    {
+      "event": "cash_tender_validation_failed",
+      "implemented": true,
+      "details": ["reason", "amountEntered", "totalDue"],
+      "current_reasons": ["amount_not_positive", "amount_below_total"],
+      "notes": "amountEntered and totalDue apply to the insufficient-cash case."
+    },
+    {
+      "event": "cash_tender_amount_accepted",
+      "implemented": true,
+      "details": ["amount", "change", "refundAmount"]
+    },
+    {
+      "event": "receipt_method_selected",
+      "implemented": true,
+      "details": ["method"],
+      "current_methods": ["email", "print"]
+    },
+    {
+      "event": "cash_drawer_opened",
+      "implemented": true,
+      "details": ["simulated"],
+      "simulated": true
+    },
+    {
+      "event": "transaction_completed",
+      "implemented": true,
+      "details": ["returnLineCount", "refundAmount", "tenderType"]
+    },
+    {
+      "event": "ui_control_activated",
+      "implemented": true,
+      "details": ["control.controlId", "control.label", "inputMethod", "screen"],
+      "notes": "Captures buttons, customer rows, receipt lines, reason options, tender options, country options, and sample shortcuts."
+    },
+    {
+      "event": "ui_shortcut_activated",
+      "implemented": true,
+      "details": ["key", "action"]
+    },
+    {
+      "event": "ui_keyboard_action",
+      "implemented": true,
+      "details": ["key", "action"],
+      "current_action": "submit_active_screen"
+    },
+    {
+      "event": "selection_changed",
+      "implemented": true,
+      "details": ["field", "before", "after", "valueRedacted", "editNumberForField"],
+      "privacy": "Sensitive selection values may be recorded as null."
+    },
+    {
+      "event": "item_scan",
+      "implemented": true,
+      "details": ["itemId", "quantity", "unitPrice", "entryMethod", "lineType", "xstoreTable", "poslogEntry"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "item_keyed",
+      "implemented": true,
+      "details": ["itemId", "quantity", "unitPrice", "entryMethod", "lineType", "xstoreTable", "poslogEntry"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "quantity_change",
+      "implemented": true,
+      "details": ["itemId", "lineType", "receiptId", "beforeQuantity", "afterQuantity", "direction", "unitPrice", "originalAmount", "finalAmount", "xstoreTable"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "blind_return",
+      "implemented": true,
+      "details": ["returnPath", "itemId", "customerId", "quantity", "reasonCode", "originalAmount", "finalAmount", "receiptId", "originalStoreId", "originalWorkstationId", "originalBusinessDate", "originalTransSeq", "xstoreColumn", "rtlogItemStatus"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "refund_tender_differs_from_original",
+      "implemented": true,
+      "details": ["returnPath", "receiptId", "originalStoreId", "originalWorkstationId", "originalBusinessDate", "originalTransSeq", "originalTenderType", "originalResaTenderGroup", "refundTenderType", "refundResaTenderGroup", "originalAmount", "finalAmount", "rtlog"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "price_override",
+      "implemented": true,
+      "details": ["itemId", "lineType", "receiptId", "quantity", "reasonCode", "originalAmount", "finalAmount", "changeAmount", "beforeUnitPrice", "afterUnitPrice", "xstoreTable", "rtlog", "boughtUnitPrice", "approvingUserId"],
+      "catalog": "v2",
+      "approvingUserId": "manager ID when the markdown is over 25%, otherwise null"
+    },
+    {
+      "event": "return_split_under_threshold",
+      "implemented": true,
+      "details": ["itemId", "customerId", "storeId", "refundAmount", "managerApprovalThreshold", "underThreshold", "splitIndex", "splitWindowMinutes", "relatedTransactionIds", "combinedRefundAmount", "originalAmount", "finalAmount"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "line_void",
+      "implemented": true,
+      "details": ["itemId", "lineType", "receiptId", "quantity", "originalAmount", "finalAmount", "reasonCode", "position", "lineSequence", "xstoreColumn", "rtlog"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "manual_discount_applied",
+      "implemented": true,
+      "details": ["itemId", "lineType", "scope", "itemIds", "reasonCode", "discountType", "method", "percent", "originalAmount", "finalAmount", "changeAmount", "xstoreTable", "rtlog", "approvingUserId"],
+      "catalog": "v2",
+      "approvingUserId": "manager ID when the markdown is over 25%, otherwise null"
+    },
+    {
+      "event": "post_void",
+      "implemented": true,
+      "details": ["voidedTransactionId", "voidedTransSeq", "originalTenderType", "originalResaTenderGroup", "originalAmount", "finalAmount", "reasonCode", "elapsedSecondsAfterComplete", "xstoreTransTypCode", "rtlog"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "no_sale_drawer_open",
+      "implemented": true,
+      "details": ["reasonCode", "drawerOpened", "simulated", "xstoreTransTypCode", "rtlog"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "paid_out",
+      "implemented": true,
+      "details": ["reasonCode", "amount", "authorizedAmount", "variance", "xstoreTransTypCode", "rtlog"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "safe_drop",
+      "implemented": true,
+      "details": ["reasonCode", "tenderType", "resaTenderGroup", "expectedAmount", "declaredAmount", "amount", "variance", "xstoreTransTypCode", "rtlog"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "till_reconcile",
+      "implemented": true,
+      "details": ["tenderType", "resaTenderGroup", "expectedAmount", "declaredAmount", "variance", "xstoreTable", "rtlog"],
+      "catalog": "v2",
+      "approvingUserId": null
+    },
+    {
+      "event": "training_mode_enter",
+      "implemented": true,
+      "details": ["mode", "storeLocalHour", "peakWindow", "xstoreTransTypCode", "rtlog"],
+      "catalog": "v2",
+      "approvingUserId": null,
+      "transactionId": null
+    },
+    {
+      "event": "training_mode_exit",
+      "implemented": true,
+      "details": ["mode", "storeLocalHour", "peakWindow"],
+      "catalog": "pos-only",
+      "approvingUserId": null,
+      "transactionId": null
+    },
+    {
+      "event": "item_condition_recorded",
+      "implemented": true,
+      "details": ["itemId", "condition", "returnPath", "receiptId", "source"],
+      "catalog": "pos-only"
+    },
+    {
+      "event": "customer_removed",
+      "implemented": true,
+      "details": ["customerId"],
+      "catalog": "pos-only"
+    },
+    {
+      "event": "transaction_cancel_after_drawer",
+      "implemented": true,
+      "details": ["cartLineCount", "returnLineCount", "originalAmount", "finalAmount", "afterDrawerOpen", "afterReceiptPrintAttempt", "reasonCode", "xstoreTransStatCode", "rtlog"],
+      "catalog": "v2"
+    },
+    {
+      "event": "markdown_approval_requested",
+      "implemented": true,
+      "details": ["action", "itemId", "boughtAmount", "newAmount", "markdownPercent", "limitPercent"],
+      "catalog": "pos-only"
+    },
+    {
+      "event": "markdown_approval_result",
+      "implemented": true,
+      "details": ["action", "itemId", "result", "reason", "managerId"],
+      "catalog": "pos-only"
+    },
+    {
+      "event": "register_booted",
+      "implemented": true,
+      "details": ["reason"],
+      "catalog": "pos-only"
+    },
+    {
+      "event": "assessment_submitted",
+      "implemented": true,
+      "details": ["batchId", "eventCount", "returnLineCount", "refundAmount"],
+      "catalog": "pos-only"
+    },
+    {
+      "event": "assessment_completed",
+      "implemented": true,
+      "details": ["batchId", "assessmentId", "riskLevel", "riskScore", "reasons", "waitSeconds"],
+      "catalog": "pos-only"
+    },
+    {
+      "event": "high_risk_approval_result",
+      "implemented": true,
+      "details": ["assessmentId", "batchId", "riskScore", "result", "reason", "managerId"],
+      "catalog": "pos-only"
+    },
+    {
+      "event": "event_batch_sent",
+      "implemented": true,
+      "details": ["batchId", "eventCount", "evaluated"],
+      "catalog": "pos-only"
+    }
+  ],
+  "implemented_but_not_fully_functional_controls": {
+    "captured_as_ui_control_activated": ["Help", "Sell Non-Merch", "Extended Transaction", "Find Item", "Resume Transaction", "Edit Customer", "Return Non-Merch", "Item Lookup"],
+    "notes": "These controls are visible or capturable in the current UI, but they do not perform a completed business operation."
+  },
+  "storage": {
+    "location": "browser localStorage",
+    "backend_connected": false,
+    "export_file": "fake-pos-event-history.json"
+  },
+  "training_mode_flag": "Events recorded while training mode is on carry details.trainingMode = true.",
+  "event_batches": {
+    "starts": "page load or Restart",
+    "sent_when": "cashier confirms the tender amount (cash_tender_amount_accepted is the last event)",
+    "returns": "PosApi.submitReturnForAssessment(payload): one JSON file with \"transaction\" and \"events\" sections; register waits with no timeout",
+    "sale_only": "PosApi.sendTransactionPayload(payload) with evaluate=false, no evaluation",
+    "payload_top_level": ["schemaVersion", "source", "sentAt", "transactionId", "returnSessionId", "batchId", "batchStartedAt", "batchStartReason", "evaluate", "transaction", "eventCount", "events"]
+  }
+}
