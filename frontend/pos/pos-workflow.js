@@ -1,0 +1,91 @@
+(function(){
+'use strict';
+// Ordered captions shown in the guide below the simulated register.
+const STEPS=['Sign on with employee ID','Enter password','Choose commissioned associate','Press Return Item','Find the customer','Review the profile','Answer the proof of purchase question','Find the sale, or scan the item','Select items from the sale, or check history','Pick a reason code','Add a comment','Confirm the return price (blind returns)','Return line added','Add tenders','Take the cash amount','Choose a receipt method','Drawer opens, transaction closes'];
+// Contextual instructions explain the current screen and the controls available there.
+const NOW={
+  signOnId:'Use a demo login such as 100 / demo1234, 101 / demo1234, 102 / demo1234, 200 / demo1234, 201 / demo1234, 210 / demo1234, 211 / demo1234, or 104 / demo1234. Enter Training Mode (F7) and Manage Tills (F10) also work here.',
+  signOnPassword:'Enter the password for the employee ID. Demo password: demo1234.',
+  associateList:'Click an associate or use Arrow Up/Down, then press OK (Enter). F8 selects by Associate ID.',
+  associateId:'Enter an associate ID such as 100, then press OK. Back returns to the associate list.',
+  sale:'Press Return Item (F2) to put the register into return mode. You can also scan 1004 or 1005 here to start a normal sale. Register Options (F8) opens the till options, including Post Void.',
+  custSearch:'Leave the fields blank and press Process (F8) to list all customers, or type Quillen first. Change Country (F5) switches the State and Postal Code fields, and limits the search to that country.',
+  country:'Pick a country, then press OK. Try Canada: the State field becomes Province and the search shows only Canadian customers.',
+  receiptFind:'Find the original sale one way: the transaction barcode, all four original ticket details, a credit card number, or an item serial number. The samples below fill the form for you. Then press Process (F8). Back returns to the receipt question, where No starts a blind return.',
+  returnMsg:'Read the message and press OK to go back.',
+  receiptPick:'The original sale is on the right. Click items to select them, then press Return Selected Item(s) (F7), or Return All (F8). New Return (F5) starts another lookup.',
+  receiptQty:'These items have more than one unit left. Enter how many are coming back.',
+  managerOverride:'The receipt is outside the 30 day window, so a manager must approve. Enter the demo PIN 1234, or go Back.',
+  custList:'Click a customer to highlight it. Select and View opens the profile, Select and Continue goes straight on. Two customers share a name, so check the profile.',
+  custProfile:'Review the customer and their activity stream, then press Assign and Continue (F2).',
+  retQuestion:'Press Yes (Y) if the customer has a receipt, card, gift receipt or serial number, and the register looks up the original sale. Press No (N) for a blind return.',
+  retScan:'For a blind return, type 1003 in the scan field and press Enter. To return against a receipt, press Find Receipt (F8). Press Add Tenders (F10) once the return lines are in the cart. Change Item (F4) and Add Discount (F5) work once the cart has lines.',
+  notInHistory:'The item is not in this customer\'s history. The store policy allows it, so press Yes (Y) to continue.',
+  reason:'Pick a reason code and press OK. Codes are configurable per store.',
+  comment:'If no reason code fits, type the real reason here and press OK.',
+  price:'The register offers the lowest price on record for this item. Press OK, or use Price Override (F3) to change it.',
+  priceOverride:'Enter the price to refund per unit and press OK. More than 25% below the price on record needs a manager: use 200 / demo1234.',
+  tenderError:'No payment processor is connected in this simulation, so the register shows an error. Press OK.',
+  tenders:'Choose Cash and press OK (or press 1).',
+  cash:'Pick one of the quick amounts on the bottom row, or type an amount and press Enter. For a return, the events since the last send and the return information go to RETURNA, and the register waits for its answer. Set the answer with the Demo RETURNA answer switch at the top.',
+  receipt:'Choose how the customer gets the receipt.',
+  drawer:'Press OK to close the transaction, or Cancel (Esc) to cancel it after the drawer opened.',
+  changeItemSelect:'Pick the line to change, then press OK.',
+  changeItemAction:'Void Item removes the line. Change Quantity and Change Price edit it. Each is recorded as an event.',
+  voidReason:'Pick a void reason and press OK. The line is removed and a line_void event is recorded.',
+  changeQuantity:'Type the new quantity and press OK. A quantity_change event is recorded.',
+  changePrice:'Type the new unit price and press OK, then pick a reason.',
+  priceReason:'Pick a reason for the price change. A price_override event is recorded.',
+  discountType:'Item Discount applies to one sale line, Transaction Discount spreads across all sale lines.',
+  discountItem:'Pick the sale line to discount.',
+  discountMethod:'Choose Percent Off or Amount Off.',
+  discountAmount:'Type the percent or amount and press OK.',
+  discountReason:'Pick a reason. A manual_discount_applied event is recorded.',
+  tillLogin:'Manage Tills needs its own login. Use 100 / demo1234.',
+  tillPassword:'Enter the password. Demo password: demo1234.',
+  tillMenu:'Till Options has Post Void, No Sale and Paid Out. Till Maintenance has Mid-day Deposit and Reconcile Till.',
+  tillOptions:'Pick a till option and press OK.',
+  tillMaintenance:'Pick a maintenance option and press OK.',
+  tillMessage:'Read the message and press OK.',
+  postVoidSelect:'Pick one of today\'s completed transactions to void.',
+  postVoidConfirm:'Press Yes (Y) to void the transaction, or No (N) to go back.',
+  postVoidReason:'Pick a post void reason. A post_void event is recorded.',
+  noSaleReason:'Pick a reason. The drawer opens and a no_sale_drawer_open event is recorded.',
+  paidOutReason:'Pick a reason for the paid out.',
+  paidOutAmount:'Type the amount taken from the drawer. A paid_out event is recorded.',
+  middayDeposit:'Type the cash you counted for the safe. A safe_drop event is recorded with the system amount and the variance.',
+  reconcileTill:'Type all the cash counted in the till. A till_reconcile event is recorded with the over/short amount.',
+  trainingEnter:'Press Yes (Y) to enter training mode. The register turns red and receipts are marked TRAINING.',
+  trainingExit:'Press Yes (Y) to leave training mode.',
+  itemCondition:'Pick the condition of the item being returned. It is recorded for the wardrobing checks.',
+  customerOptions:'Change Customer starts a customer search and attaches the new customer to this same transaction. Remove Customer detaches the current one.',
+  riskReview:'RETURNA rated this return high risk, so the refund is on hold. Read the result, then press Manager Approval (Enter). Back to Tender (Esc) returns to the cash screen.',
+  managerDecision:'A manager signs in with their own ID and password, such as 200 / demo1234, adds an optional note, then presses Approve (Enter) or Deny (F3).',
+  cancelAfterDrawer:'Yes cancels the transaction even though the drawer is open. This is recorded as transaction_cancel_after_drawer.'
+};
+// Guide text used instead of NOW when the register is connected to PosSim and some features are off.
+const CONNECTED_NOW={
+  signOnId:'Sign on with a PosSim account. The PosSim dev seed has cashier / dev-password and manager / dev-password. Training Mode (F7) and Manage Tills (F10) are off when connected to PosSim.',
+  signOnPassword:'Enter the PosSim password. The dev seed accounts use dev-password.',
+  custSearch:'PosSim searches one text value: the phone number, else the first and last name, else the customer number. Try Lovelace, Hopper or 555-0100.',
+  custProfile:'PosSim does not send a customer\'s address or activity here. Press Assign and Continue (F2).',
+  sale:'Press Return Item (F2) to put the register into return mode. You can also scan 1004 or 1005 here to start a normal sale. Register Options (F8) is off when connected to PosSim.',
+  custList:'Click a customer to highlight it. Select and View opens the profile, Select and Continue goes straight on. New (F2) is off when connected to PosSim.',
+  retQuestion:'Press Yes (Y) and look up the original sale. Blind returns (No) are off when connected to PosSim.',
+  retScan:'Press Find Receipt (F8) to return against the original sale. Blind returns are off when connected to PosSim, so the scan field does not add return items. Press Add Tenders (F10) once the return lines are in the cart.',
+  receiptFind:'Type the PosSim receipt number in Trans Barcode (for example 100001), or all four ticket details, then press Process (F8). The buttons below fill the form from the customer\'s PosSim purchases. Card and serial number lookup are off when connected to PosSim.',
+  receiptPick:'The original sale from PosSim is on the right. Select items, then press Return Selected Item(s) (F7) or Return All (F8). Each line is added to the PosSim return after the reason, condition and comment.',
+  tenders:'Choose how the refund is paid: Cash, Original Card or Store Credit. PosSim then decides whether the refund is paid, held for a manager or denied.',
+  cash:'Confirm the cash amount. The register sends the tender to PosSim and completes the return there. PosSim answers with paid, held for a manager or denied.',
+  returnMsg:'Read the message from PosSim and press OK.',
+  riskReview:'PosSim is holding the refund for a manager. Read the risk level, the score and the reasons, then press Manager Approval (Enter). Leave on Hold (Esc) ends the transaction with no refund; the return stays held in PosSim.',
+  managerDecision:'A manager signs in with their own PosSim account (manager / dev-password), adds an optional note, then presses Approve (Enter) or Deny (F3). The manager who opened a return cannot approve it.',
+  changeItemAction:'Void Item removes the line and Change Quantity edits it. Change Price is off for return lines when connected to PosSim.',
+  discountType:'Discounts apply to sale lines only when connected to PosSim.',
+  drawer:'Press OK to close the transaction. For a return, Cancel (Esc) is off when connected to PosSim.'
+};
+// Map internal screen identifiers to the matching guide step number.
+const STEPMAP={signOnId:0,signOnPassword:1,associateList:2,associateId:2,sale:3,custSearch:4,country:4,receiptFind:7,returnMsg:7,receiptPick:8,receiptQty:8,managerOverride:8,custList:4,custProfile:5,retQuestion:6,notInHistory:8,reason:9,itemCondition:9,comment:10,price:11,priceOverride:11,tenderError:13,tenders:13,cash:14,riskReview:14,managerDecision:14,receipt:15,drawer:16};
+// Publish immutable guide data for the UI script to render.
+window.PosWorkflow=Object.freeze({STEPS,NOW,CONNECTED_NOW,STEPMAP});
+})();
