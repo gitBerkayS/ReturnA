@@ -1,0 +1,343 @@
+# Returns
+
+A return is a `RETURN` transaction linked to one completed `SALE`. The original sale is the source of store, register, business date, customer, and line prices. The return transaction is the new record identified by `returnId`.
+
+The client does not set `status`. Item edits are allowed only in `IN_PROGRESS` and `READY_FOR_TENDER`.
+
+## Status
+
+| `status` | Meaning |
+| --- | --- |
+| `IN_PROGRESS` | Opened, and no items are selected. |
+| `READY_FOR_TENDER` | At least one item is selected. A tender may be selected. |
+| `PENDING_AUTHORIZATION` | `complete` has committed and is waiting for the authorization route, or a later apply step rejected the decision and left this status in place. |
+| `PENDING_MANAGER` | The authorization decision was `MANAGER_REVIEW`. The refund is not settled. |
+| `DENIED` | The authorization decision or the manager decision was `DENY`. Purchased quantity is not consumed. |
+| `COMPLETED` | The refund is settled. This return's quantities count against the sale for every other return. |
+
+`APPROVE` is an authorization decision, not a return status. A manager `APPROVE` and a route `APPROVE` both store `COMPLETED`. The status enum also contains `APPROVED` and `CANCELLED`. No implemented route assigns them. `complete` rejects a return that is already `CANCELLED`.
+
+A selected tender is not a settled refund. `tender` is present after `PUT .../tender` while `status` is still `READY_FOR_TENDER`. The refund is settled only when `status` becomes `COMPLETED`. On `DENIED` and `PENDING_MANAGER` the tender remains the selection made before authorization.
+
+### Transitions
+
+| From | Action | To |
+| --- | --- | --- |
+| — | `POST /api/v1/returns` | `IN_PROGRESS` |
+| `IN_PROGRESS` | Add the first item | `READY_FOR_TENDER` |
+| `READY_FOR_TENDER` | Remove the last item | `IN_PROGRESS`, and the tender is deleted |
+| `READY_FOR_TENDER` | `PUT .../tender` | `READY_FOR_TENDER` with a selected tender |
+| `READY_FOR_TENDER` | `complete`, route returns `APPROVE` | `COMPLETED` |
+| `READY_FOR_TENDER` | `complete`, route returns `DENY` | `DENIED` |
+| `READY_FOR_TENDER` | `complete`, route returns `MANAGER_REVIEW` | `PENDING_MANAGER` |
+| `PENDING_AUTHORIZATION` | `complete` again | One of the three outcomes above |
+| `PENDING_MANAGER` | Manager `APPROVE` | `COMPLETED` |
+| `PENDING_MANAGER` | Manager `DENY` | `DENIED` |
+
+`complete` sets `PENDING_AUTHORIZATION` and commits that status before it calls the route. A client that reads the return during the call can observe `PENDING_AUTHORIZATION`. If the return's version no longer matches when the decision comes back, the response is `409` and the stored status is left as it is, which can remain `PENDING_AUTHORIZATION`. Calling `complete` again is valid from that status.
+
+If the final quantity check fails after the route responds, `status` is set back to `READY_FOR_TENDER` and the response is `409`.
+
+## Refund amount
+
+The unit price is the original sale line's `actualUnitPrice`, which is the price paid on that line. It is separate from the product's current price.
+
+```text
+lineRefundAmount = halfUp(quantity × original actualUnitPrice, 2)
+refundTotal      = halfUp(sum of lineRefundAmount, 2)
+```
+
+A submitted `actualUnitPrice` or `refundTotal` on an item, or `amount` on a tender, is `400`:
+
+`Refund amounts are calculated from the original purchase price and cannot be submitted by the client`
+
+The tender `amount` is set to `refundTotal` when the tender is selected and again when the return is settled. While items change, an existing tender's amount is updated to the new total. If the total is not positive, the tender is removed.
+
+## Quantity
+
+`quantity` must be greater than zero. Fractional quantities are accepted (`0.5`). There is no integer check.
+
+The remaining returnable quantity of a sale line is:
+
+```text
+purchased quantity
+  − quantities of that line on this return
+  − quantities of that line on other returns whose status is COMPLETED
+  − quantities of that line on other returns with an exposure reservation in RESERVED
+```
+
+A `RESERVED` exposure row is written when `complete` claims the refund, including `PENDING_AUTHORIZATION` and `PENDING_MANAGER`. `DENIED`, `IN_PROGRESS`, and `READY_FOR_TENDER` do not reduce the remaining quantity unless a `RESERVED` row is still attached. `RELEASED` and `SETTLED` reservations do not add a second deduction: a settled refund is already a `COMPLETED` return. Two open returns can each select the same line before either is reserved. The second settlement fails once the first return is `COMPLETED` or still `RESERVED`.
+
+A sale line can appear once on a given return. Change the quantity with `PATCH`. Adding it again is `409`: `This purchased item is already selected on the return`.
+
+The sale line must belong to the original sale. A missing line is `400`, not `404`: `Sale line {id} was not found`. A line from another sale is `400`: `Sale line {id} is not part of the original sale`.
+
+Quantity above the remaining amount is `400`: `Return quantity exceeds the remaining returnable quantity of {remaining}`. `{remaining}` is the plain decimal without trailing zeros.
+
+`complete` and a manager `APPROVE` run this check again while the original sale and the return are locked.
+
+## Reason and condition
+
+| Field | Values |
+| --- | --- |
+| `reasonCode` | `DEFECTIVE`, `CHANGED_MIND`, `WRONG_ITEM`, `DAMAGED` |
+| `condition` | `NEW`, `OPENED`, `DAMAGED`, `USED` |
+
+Values are trimmed and then matched exactly. Any other value is `400`.
+
+## Return object
+
+`GET`, `POST /api/v1/returns`, tender selection, `complete`, and a manager decision all return this object. Item routes return a [return item](#return-item), not this object.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `returnId` | number | Return transaction id. |
+| `originalTransactionId` | number or null | Linked sale id. |
+| `type` | string | `RETURN`. |
+| `status` | string | See [Status](#status). |
+| `refundTotal` | number | Calculated total, two decimal places. `0.00` when there are no items. |
+| `currency` | string | `possim.currency`. Default `CAD`. |
+| `items` | array | [Return items](#return-item). |
+| `tender` | object or null | Selected tender, if any. |
+| `assessment` | object or null | Stored authorization assessment. Null until a route writes one. The `local` route does not write one. A stop-loss hold does not change this object. |
+| `managerReview` | object or null | Present after a manager decision. See [Manager review](manager-review.md). |
+| `enforcement` | object or null | Present when automatic settlement was stopped for financial exposure. Null on an ordinary approval and on a behavioural hold that is inside the exposure ceilings. |
+
+### Return item
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `returnItemId` | number | Id for `PATCH` and `DELETE`. |
+| `originalSaleLineId` | number or null | Linked sale line. |
+| `sku` | string | Product SKU. |
+| `description` | string | Product description. |
+| `quantity` | number | Selected quantity. Scale 4 after the line is read back from the database. |
+| `actualUnitPrice` | number | Original unit price, half-up to two decimal places. |
+| `lineRefundAmount` | number | Line refund, half-up to two decimal places. |
+| `reasonCode` | string | Stored reason. |
+| `condition` | string | Stored condition. |
+
+### Tender
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `tenderId` | number | Tender row id. |
+| `tenderType` | string | `CASH`, `ORIGINAL_CARD`, or `STORE_CREDIT`. |
+| `amount` | number | Current calculated refund. Settlement is `status` `COMPLETED`, not the presence of this object. |
+
+### Assessment
+
+Written when the authorization result includes an assessment. `decision` here is the route decision. It does not change when a manager later approves or denies the return. Read `status` and `managerReview` for that outcome.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `score` | number | Integer score. The bundled policy caps it at 100. |
+| `level` | string | `LOW`, `MEDIUM`, or `HIGH` for `returna-policy-v1`. Fallback holds use `MEDIUM`. |
+| `decision` | string | `APPROVE`, `MANAGER_REVIEW`, or `DENY`. |
+| `policyVersion` | string | `returna-policy-v1`, or `unscored` for a fallback hold. |
+| `reasons` | array | `{ "code", "points", "detail" }`. |
+
+`POST /api/v1/returns` for seeded sale `1` (the three seed sales occupy ids 1–3 on an empty database):
+
+```json
+{
+  "returnId": 4,
+  "originalTransactionId": 1,
+  "type": "RETURN",
+  "status": "IN_PROGRESS",
+  "refundTotal": 0.00,
+  "currency": "CAD",
+  "items": [],
+  "tender": null,
+  "assessment": null,
+  "managerReview": null
+}
+```
+
+After the `returna` route holds a return, `assessment` is populated and `status` is `PENDING_MANAGER`. Scoring rules and the fallback reason codes are in [Architecture](../architecture.md#decisions).
+
+## `POST /api/v1/returns`
+
+Opens an `IN_PROGRESS` return for one completed sale. Copies the sale's store, register, business date, and customer. The authenticated employee is stored on the return. None of those copied fields appear in the response.
+
+Access: employee. CSRF required. Success: `201` and a [return object](#return-object).
+
+| Field | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `originalTransactionId` | number | yes | Id of a `COMPLETED` `SALE`. |
+
+```json
+{ "originalTransactionId": 1 }
+```
+
+| Status | When | Message |
+| --- | --- | --- |
+| `400` | `originalTransactionId` is missing | `Original transaction id is required` |
+| `404` | No transaction has that id | `Transaction {id} was not found` |
+| `409` | The transaction is not a sale | `A return cannot be created from another return` |
+| `409` | The sale is not `COMPLETED` | `An incomplete sale cannot be returned` |
+
+## `GET /api/v1/returns/{returnId}`
+
+Returns the current [return object](#return-object), including items, tender, `refundTotal`, `assessment`, and `managerReview`.
+
+Access: employee. CSRF not required. Success: `200`.
+
+`404` when the id is missing or is not a `RETURN`: `Return {returnId} was not found`.
+
+The held-return list is a different route and requires `MANAGER`. See [Manager review](manager-review.md).
+
+## `POST /api/v1/returns/{returnId}/items`
+
+Adds one purchased line at the original unit price. The first item moves `IN_PROGRESS` to `READY_FOR_TENDER`.
+
+Access: employee. CSRF required. Success: `201` and a [return item](#return-item).
+
+| Field | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `originalSaleLineId` | number | yes | Line on the original sale, not already selected on this return. |
+| `quantity` | number | yes | Greater than zero and at most the [remaining quantity](#quantity). |
+| `reasonCode` | string | yes | See [Reason and condition](#reason-and-condition). |
+| `condition` | string | yes | See [Reason and condition](#reason-and-condition). |
+| `actualUnitPrice` | number | no | Rejected when present. |
+| `refundTotal` | number | no | Rejected when present. |
+
+```json
+{
+  "originalSaleLineId": 1,
+  "quantity": 1,
+  "reasonCode": "DEFECTIVE",
+  "condition": "OPENED"
+}
+```
+
+| Status | When |
+| --- | --- |
+| `400` | Missing line id, unknown line, line from another sale, quantity not positive, quantity above the remainder, unknown reason or condition, or a client price. |
+| `404` | Return id is missing or is not a return. |
+| `409` | The line is already on this return, or `status` is not editable. Message when not editable: `Return {returnId} can no longer be changed`. |
+
+The response that creates the line can echo the submitted quantity scale (`0.5`). A later `GET` serializes the persisted scale (`0.5000`).
+
+## `GET /api/v1/returns/{returnId}/items`
+
+Lists the return items.
+
+Access: employee. CSRF not required. Success: `200` and a JSON array. Order is not specified.
+
+`404` when the return does not exist.
+
+## `PATCH /api/v1/returns/{returnId}/items/{returnItemId}`
+
+Updates `quantity`, `reasonCode`, or `condition`. At least one must be present. Omitted text fields are left unchanged. A non-null `quantity` replaces the quantity and refreshes `actualUnitPrice` from the original sale line. The line refund and, when a tender exists, the tender amount are recalculated.
+
+Access: employee. CSRF required. Success: `200` and the return item.
+
+| Field | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `quantity` | number | no | When sent, greater than zero and within the remaining quantity, excluding this line. |
+| `reasonCode` | string | no | When sent and not blank, a legal reason. |
+| `condition` | string | no | When sent and not blank, a legal condition. |
+| `actualUnitPrice` | number | no | Rejected when present. |
+| `refundTotal` | number | no | Rejected when present. |
+
+| Status | When | Message |
+| --- | --- | --- |
+| `400` | No quantity, reason, or condition | `Provide a quantity, reason, or condition to update` |
+| `400` | The item is not on this return | `Return item {returnItemId} was not found` |
+| `400` | Quantity or price rules fail | Same messages as add. |
+| `404` | Return id is missing or is not a return | `Return {returnId} was not found` |
+| `409` | `status` is not editable | `Return {returnId} can no longer be changed` |
+
+## `DELETE /api/v1/returns/{returnId}/items/{returnItemId}`
+
+Removes the item. If it was the last item, the tender is deleted and `status` returns to `IN_PROGRESS`. Otherwise an existing tender amount is recalculated.
+
+Access: employee. CSRF required. Success: `204` with an empty body.
+
+| Status | When |
+| --- | --- |
+| `400` | The item is not on this return. |
+| `404` | The return does not exist. |
+| `409` | `status` is not editable. |
+
+## `PUT /api/v1/returns/{returnId}/tender`
+
+Selects or replaces the single refund tender. The amount is `refundTotal`. One tender is kept; a repeated `PUT` updates that row's type and amount.
+
+Access: employee. CSRF required. Success: `200` and the [return object](#return-object).
+
+| Field | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `tenderType` | string | yes | `CASH`, `ORIGINAL_CARD`, or `STORE_CREDIT`. |
+| `amount` | number | no | Rejected when present. |
+
+```json
+{ "tenderType": "ORIGINAL_CARD" }
+```
+
+`status` must be `READY_FOR_TENDER`. Any other status is `409`: `Add items before selecting a refund tender`.
+
+| Status | When | Message |
+| --- | --- | --- |
+| `400` | `tenderType` is null | `Tender type is required` |
+| `400` | `tenderType` is not a known value | JSON parse error naming the three values |
+| `400` | `amount` is present | Client price message under [Refund amount](#refund-amount) |
+| `400` | Calculated total is not positive | `Refund total must be greater than zero` |
+| `409` | Status is not `READY_FOR_TENDER`, or the return has no items | `Add items before selecting a refund tender`, or `Return has no items` |
+
+## `POST /api/v1/returns/{returnId}/complete`
+
+Checks the items, the remaining quantity, and the selected tender, then applies the configured authorization route. There is no request body.
+
+Access: employee. CSRF required.
+
+Success is `200` and the return object for every decision, including deny and manager review. The outcome is `status`, not the HTTP status.
+
+| Route decision | Exposure | Stored `status` | Reservation | Refund settled |
+| --- | --- | --- | --- | --- |
+| `APPROVE` | At or under both ceilings | `COMPLETED` | `SETTLED` | yes |
+| `APPROVE` | Over the customer or employee ceiling | `PENDING_MANAGER` | `RESERVED` | no |
+| `DENY` | Any | `DENIED` | `RELEASED` | no |
+| `MANAGER_REVIEW` | Any | `PENDING_MANAGER` | `RESERVED` | no |
+
+`complete` writes the reservation in the transaction that sets `PENDING_AUTHORIZATION`, before the route is called. A retry of that attempt reuses the row. The POS applies the ceilings on every route. It can tighten `APPROVE` to a hold. It does not turn `DENY` or `MANAGER_REVIEW` into `COMPLETED`. A stop-loss hold adds `enforcement` and leaves `assessment` as the route wrote it. The `local` route still writes no assessment. The `returna` route stores `assessment`. If the agent cannot be used, or answers for a different return id or version, the POS stores `PENDING_MANAGER` with an `unscored` assessment. It does not approve. Details: [Architecture](../architecture.md#decisions).
+
+`enforcement` when present:
+
+| Field | Description |
+| --- | --- |
+| `code` | `STOP_LOSS`. |
+| `policyVersion` | Exposure policy pinned when the reservation was claimed. Default `returna-exposure-v1`. |
+| `evaluatedAt` | Instant used for the windows. |
+| `currency` | `possim.currency`. |
+| `amount` | This refund, counted once. |
+| `retryable` | `false`. Calling `complete` again does not clear the hold. |
+| `scopes` | `CUSTOMER` when the sale has a customer, then `EMPLOYEE`. Anonymous sales have only `EMPLOYEE`. |
+
+Each scope has `type`, `id`, `exposure`, `limit`, `currency`, `exceeded`, `windowStart`, `windowEnd`, and `windowEndInclusive`. Customer windows include both ends. The employee window includes `windowStart` and excludes `windowEnd` (the next local midnight). `exposure` is the projected total that was compared with `limit`. An equal total is not `exceeded`.
+
+Projected exposure is settled exposure inside the window, plus earlier unresolved reservations, plus this refund. Later reservations do not reduce an earlier claim. A settled row with no `settledAt` is omitted. Activity events are not summed.
+
+`complete` is accepted from `READY_FOR_TENDER` and from `PENDING_AUTHORIZATION`.
+
+| Status | When | Message |
+| --- | --- | --- |
+| `400` | A line fails validation before the route is called, or the total is not positive | Quantity or price message. `Refund total must be greater than zero`. |
+| `404` | The id is missing or is not a return | `Return {returnId} was not found` |
+| `409` | `IN_PROGRESS` | `Return is not ready to complete` |
+| `409` | No tender | `Select a refund tender before completing the return` |
+| `409` | No items | `Return has no items` |
+| `409` | Already `COMPLETED` | `Return is already completed` |
+| `409` | `DENIED` | `A denied return cannot be completed` |
+| `409` | `PENDING_MANAGER` without a stop-loss record | `Return is waiting for manager review` |
+| `409` | `PENDING_MANAGER` after stop-loss | Same message, plus `code` `STOP_LOSS` and `enforcement`. See [Errors](errors.md#stop-loss). |
+| `409` | `CANCELLED` | `A cancelled return cannot be completed` |
+| `409` | Not linked to a sale | `Return is not linked to an original sale` |
+| `409` | The return changed while the route was in progress | `The return changed before the authorization decision could be applied` |
+| `409` | The quantity check fails after the route responds | The quantity message. `status` is `READY_FOR_TENDER` again. |
+| `409` | Optimistic lock | [One-field body](errors.md#optimistic-locking) |
+
+An unrecognized `possim.tender.authorization-route` throws `IllegalStateException` before a decision is applied. The return can already be `PENDING_AUTHORIZATION`. An authenticated caller receives `500` with message `Tender authorization route '{name}' is not installed`.
+
+`PATCH /api/v1/returns/{returnId}`, `POST /api/v1/returns/{returnId}/cancel`, `POST /api/v1/returns/evaluate`, and price-limit lookup are stubs. See the [unimplemented routes](README.md#unimplemented-routes).
