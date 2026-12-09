@@ -31,6 +31,7 @@ POS settings are in `src/main/resources/application.properties`. Agent settings 
 | `possim.restriction.enforcement` | `off` | `off` stores nothing and blocks nothing. `enforce` records a qualifying customer or employee restriction and refuses later risk-bearing work on that scope. A behavioural restriction also requires `possim.behaviour.enforcement=enforce`. Stop-loss can still restrict while behaviour is `shadow`. Any other value prevents startup. See [Restrictions](restrictions.md). |
 | `possim.restriction.authorization-ttl` | `PT30M` | How long one scope grant lasts. The server writes the timestamps. This does not change a score or a ceiling. |
 | `possim.restriction.authorization-max-amount` | `2000.00` | The most one grant may allow. It is not added to either exposure ceiling. |
+| `possim.cors.allowed-origins` | empty | Exact browser origins that may call `/api/**` with credentials. Empty sends no CORS headers. A value containing `*` is rejected at startup. See [Authentication](api/authentication.md). |
 
 These ceilings are simulator defaults. They are not measured fraud thresholds. Exposure is independent of the v1 behaviour score.
 

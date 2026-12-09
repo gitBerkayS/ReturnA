@@ -1,5 +1,7 @@
 # Frontend events
 
+**Status: event catalog.** [POS events](pos-events.md) stores a batch of these events as client-reported evidence. A stored event is not an activity event and does not decide a refund.
+
 Catalog version `2`. Tables and columns are in [Frontend event tables](frontend-event-schema.md).
 
 ## What to send when the cashier presses Tender

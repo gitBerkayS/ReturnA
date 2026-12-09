@@ -2,6 +2,16 @@
 
 Base URL: `http://localhost:8080/api/v1`
 
+## Connection
+
+Host the POS on the same origin as this API, `http://localhost:8080`. The session cookie is sent automatically and page script can read `XSRF-TOKEN`. Do not turn CSRF off.
+
+`GET /api/v1/auth/csrf` returns `204`, sets `XSRF-TOKEN`, and repeats the token in the `X-XSRF-TOKEN` response header. `POST /api/v1/auth/login` with `Content-Type: application/json`, the cookie, and header `X-XSRF-TOKEN` returns the employee and a new `JSESSIONID`. Send that session cookie on later calls. Send the current `X-XSRF-TOKEN` value on `POST`, `PUT`, `PATCH`, and `DELETE`. `POST /api/v1/auth/logout` invalidates the session. Manager routes still require role `MANAGER` after login. A cashier login does not become a manager because an event names one.
+
+There is no open CORS policy. A separate development server works only when the process is started with `possim.cors.allowed-origins` set to that server's exact origin, for example `http://localhost:5173`. The browser must use credentialed requests. It reads the CSRF token from the `X-XSRF-TOKEN` response header, because it cannot read the API host's cookie. Any other origin is refused. A wildcard origin is rejected at startup.
+
+POS event batches are [`POST /api/v1/pos-events`](pos-events.md). They record what the register reported. They do not open, price, tender, or settle a return.
+
 This is the sequence a client follows, and the bodies it branches on. Field tables for each route stay in the linked pages. Shipped defaults are behaviour `shadow` and restrictions `off`. With those defaults the client does not receive `SCOPE_RESTRICTED`, and a behavioural score does not hold the return. Stop-loss holds still happen when a ceiling is crossed. The [demo profile](../configuration.md#demonstration-profile) turns both enforcement switches on against an isolated file database.
 
 Session, CSRF, and login are in [Authentication](authentication.md).

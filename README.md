@@ -37,6 +37,7 @@ Use the `durable` profile when rows must survive a restart and enforcement stays
 ## Documentation
 
 - [Frontend integration](docs/api/frontend-integration.md) — cashier sequence, holds, restrictions, grants, cycles, recovery, and error codes
+- [POS events](docs/api/pos-events.md) — client-reported register events
 - [API](docs/api/README.md) — route index
 - [Authentication](docs/api/authentication.md) — session and CSRF
 - [Errors](docs/api/errors.md) — HTTP bodies
@@ -49,7 +50,8 @@ Use the `durable` profile when rows must survive a restart and enforcement stays
 ## Limitations
 
 - Ceilings, behaviour weights, and restriction triggers are simulator settings. The [simulation](docs/simulation-evaluation.md) is not a measured fraud rate, and it is not a reason to turn enforcement on in the shipped file.
-- `POST /api/v1/returns/evaluate`, customer routes, return patch, return cancel, and price-limit lookup answer `501`.
+- `POST /api/v1/returns/evaluate`, customer routes, return patch, return cancel, and price-limit lookup answer `501`. Customer search, purchase history, blind returns, price overrides, and manual discounts are not implemented. The gap list is [POS capability gaps](docs/api/pos-capability-gaps.md).
+- `POST /api/v1/pos-events` stores client-reported register events. Those events do not score risk and do not settle a refund.
 - The status `APPROVED` is unused. `CANCELLED` is used only by manager recovery of `PENDING_AUTHORIZATION`.
 - Cookies are not marked `Secure`. The H2 console is localhost-only and requires an employee session.
 - There is no migration framework. `spring.jpa.hibernate.ddl-auto` is `update`.

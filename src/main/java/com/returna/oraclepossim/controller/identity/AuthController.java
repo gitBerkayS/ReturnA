@@ -65,6 +65,7 @@ public class AuthController {
     @GetMapping("/csrf")
     public ResponseEntity<Void> csrf(HttpServletRequest request, HttpServletResponse response) {
         if (request.getAttribute(CsrfToken.class.getName()) instanceof CsrfToken csrf) {
+            response.setHeader(csrf.getHeaderName(), csrf.getToken());
             Cookie cookie = new Cookie("XSRF-TOKEN", csrf.getToken());
             cookie.setPath("/");
             cookie.setHttpOnly(false);

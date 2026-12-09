@@ -25,7 +25,7 @@ Enum values are case-sensitive. `reasonCode`, `condition`, and manager `decision
 
 ## Calling the API
 
-Every route except `POST /api/v1/auth/login` requires an authenticated employee. Unsafe methods also require CSRF. An anonymous call does not receive the application error body; see [Errors](errors.md).
+Every route except `POST /api/v1/auth/login` and `GET /api/v1/auth/csrf` requires an authenticated employee. Unsafe methods also require CSRF. An anonymous call does not receive the application error body; see [Errors](errors.md).
 
 ```bash
 POS=http://localhost:8080/api/v1
@@ -65,6 +65,9 @@ Use the `JSESSIONID` from the login response on later calls. Read `XSRF-TOKEN` f
 | `GET` | `/api/v1/restrictions` | `MANAGER` | [Read one scope](../restrictions.md#api) |
 | `GET` | `/api/v1/restrictions/{restrictionId}` | `MANAGER` | [Read one restriction](../restrictions.md#api) |
 | `POST` | `/api/v1/restrictions/{restrictionId}/decisions` | `MANAGER`, CSRF | [Authorize or maintain a scope](../restrictions.md#authorization-endpoint) |
+| `POST` | `/api/v1/pos-events` | Employee, CSRF | [Store a batch of POS events](pos-events.md) |
+| `GET` | `/api/v1/pos-events/{eventId}` | `MANAGER` | [Read one stored POS event](pos-events.md) |
+| `GET` | `/api/v1/pos-events` | `MANAGER` | [List stored POS events](pos-events.md) |
 
 Employee means any authenticated `CASHIER` or `MANAGER`.
 
@@ -93,7 +96,11 @@ The authorization route is [configuration](../configuration.md), not a request f
 
 ## Frontend events
 
-[Frontend events](frontend-events.md) is the catalog of cashier events and the Xstore comparison for those events. [Frontend event tables](frontend-event-schema.md) is the database schema for those events.
+[Frontend events](frontend-events.md) is the catalog of cashier events and the Xstore comparison for those events. [Frontend event tables](frontend-event-schema.md) is the column layout for those events. [POS events](pos-events.md) is the ingestion API. A stored event is client-reported evidence. It does not settle a refund, change a price, or grant an approval.
+
+## Connection
+
+The supported browser connection is same-origin with the API at `http://localhost:8080`. Session cookies and the readable `XSRF-TOKEN` cookie then work without CORS. A separate development server is allowed only when `possim.cors.allowed-origins` lists its exact origin. The sequence is in [Authentication](authentication.md) and [Frontend integration](frontend-integration.md#connection).
 
 ## Routes that are not registered
 

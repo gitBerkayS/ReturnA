@@ -4,7 +4,7 @@ Branch on the HTTP status. Application messages are English text for display and
 
 ## Anonymous callers
 
-Every API route except `POST /api/v1/auth/login` requires an authenticated employee. Sale lookup is included.
+Every API route except `POST /api/v1/auth/login` and `GET /api/v1/auth/csrf` requires an authenticated employee. Sale lookup is included.
 
 Application errors are rendered by a forward to `/error`. That path is not public. An anonymous caller therefore does not receive the application status or the JSON body. The authentication entry point answers instead:
 

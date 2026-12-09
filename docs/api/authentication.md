@@ -1,6 +1,6 @@
 # Authentication
 
-The POS authenticates employees with a servlet session or with HTTP Basic. Authorization is separate: most routes allow any authenticated employee, and the two manager routes require role `MANAGER`.
+The POS authenticates employees with a servlet session or with HTTP Basic. Authorization is separate. Most routes allow any authenticated employee. Role `MANAGER` is required for `GET /api/v1/returns`, `POST /api/v1/returns/{returnId}/manager-decisions`, `POST /api/v1/returns/{returnId}/authorization-recovery`, `GET /api/v1/restrictions`, `GET /api/v1/restrictions/{restrictionId}`, `POST /api/v1/restrictions/{restrictionId}/decisions`, and `GET /api/v1/pos-events`.
 
 Passwords are checked against the BCrypt hash on the employee record. The signed-in employee is the employee stored on a new return. The login request has no employee id field.
 
@@ -21,7 +21,9 @@ Send `JSESSIONID` on later requests. A response may set a new `XSRF-TOKEN`; keep
 
 Cookie CSRF is enabled for the API. The repository uses the cookie value as the token (the request attribute name is cleared, so the header is not XOR-masked).
 
-On `POST`, `PUT`, `PATCH`, and `DELETE`, send header `X-XSRF-TOKEN` equal to the current `XSRF-TOKEN` cookie, and send that cookie. `GET` does not require the header. `GET /api/v1/auth/csrf` is public, returns `204`, and sets `XSRF-TOKEN` when the cookie is absent. An anonymous `401` does not leave the cookie in place. Sale lookup requires an employee and is not the bootstrap.
+On `POST`, `PUT`, `PATCH`, and `DELETE`, send header `X-XSRF-TOKEN` equal to the current `XSRF-TOKEN` cookie, and send that cookie. `GET` does not require the header. `GET /api/v1/auth/csrf` is public, returns `204`, and sets `XSRF-TOKEN` when the cookie is absent. The same response also sends the token in the `X-XSRF-TOKEN` header. An anonymous `401` does not leave the cookie in place. Sale lookup requires an employee and is not the bootstrap.
+
+Same-origin pages read the cookie. A browser on another origin cannot read that cookie. When `possim.cors.allowed-origins` lists that origin, the browser can read the response header instead and send it back as `X-XSRF-TOKEN`. CSRF stays required. An origin that is not listed receives no credentialed CORS grant. A value containing `*` is rejected at startup.
 
 CSRF is ignored for `/h2-console/**` only.
 

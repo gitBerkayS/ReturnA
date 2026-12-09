@@ -1,5 +1,7 @@
 # Frontend event tables
 
+**Status: column layout for stored POS events.** [POS events](pos-events.md) writes these tables. The client field `sequence` is the column `event_sequence`. The server also stores `received_at`, `evidence_source` (`CLIENT`), `payload_sha256`, the session actor, and optional return and sale ids.
+
 Tables for the events in [Frontend events](frontend-events.md). One `pos_event` row is one event. `event_id` is unique. A detail column is null when the event does not carry that field.
 
 Quantities and unit prices are `decimal(19, 4)`. Money amounts are `decimal(19, 2)`.
