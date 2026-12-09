@@ -78,14 +78,15 @@ const CONNECTED_NOW={
   tenders:'Choose how the refund is paid: Cash, Original Card or Store Credit. PosSim then decides whether the refund is paid, held for a manager or denied.',
   cash:'Confirm the cash amount. The register sends the tender to PosSim and completes the return there. PosSim answers with paid, held for a manager or denied.',
   returnMsg:'Read the message from PosSim and press OK.',
-  riskReview:'PosSim is holding the refund for a manager. Read the risk level, the score and the reasons, then press Manager Approval (Enter). Leave on Hold (Esc) ends the transaction with no refund; the return stays held in PosSim.',
+  riskReview:'PosSim is holding the refund for a manager. Read the risk level, the score and the reasons, then press Manager Approval (Enter). Leave on Hold (Esc) ends the transaction with no refund; the return stays held in PosSim until a manager opens it from Held Returns (F3).',
+  heldList:'Returns waiting for a manager in PosSim. Pick one and press OK (Enter) to see its Risk Review, then approve or deny it. Only a manager can open this list.',
   managerDecision:'A manager signs in with their own PosSim account (manager / dev-password), adds an optional note, then presses Approve (Enter) or Deny (F3). The manager who opened a return cannot approve it.',
   changeItemAction:'Void Item removes the line and Change Quantity edits it. Change Price is off for return lines when connected to PosSim.',
   discountType:'Discounts apply to sale lines only when connected to PosSim.',
   drawer:'Press OK to close the transaction. For a return, Cancel (Esc) is off when connected to PosSim.'
 };
 // Map internal screen identifiers to the matching guide step number.
-const STEPMAP={signOnId:0,signOnPassword:1,associateList:2,associateId:2,sale:3,custSearch:4,country:4,receiptFind:7,returnMsg:7,receiptPick:8,receiptQty:8,managerOverride:8,custList:4,custProfile:5,retQuestion:6,notInHistory:8,reason:9,itemCondition:9,comment:10,price:11,priceOverride:11,tenderError:13,tenders:13,cash:14,riskReview:14,managerDecision:14,receipt:15,drawer:16};
+const STEPMAP={signOnId:0,signOnPassword:1,associateList:2,associateId:2,sale:3,custSearch:4,country:4,receiptFind:7,returnMsg:7,receiptPick:8,receiptQty:8,managerOverride:8,custList:4,custProfile:5,retQuestion:6,notInHistory:8,reason:9,itemCondition:9,comment:10,price:11,priceOverride:11,tenderError:13,tenders:13,cash:14,riskReview:14,managerDecision:14,heldList:14,receipt:15,drawer:16};
 // Publish immutable guide data for the UI script to render.
 window.PosWorkflow=Object.freeze({STEPS,NOW,CONNECTED_NOW,STEPMAP});
 })();

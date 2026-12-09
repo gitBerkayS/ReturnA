@@ -128,6 +128,17 @@ async function signOnPossim(){
   go('associateList');
 }
 function signOnPassword(){if(CONN())return signOnPossim();const el=document.getElementById('signOnPassword'),employee=S.pendingEmployee;if(!employee||!el||el.value!=='demo1234'){recordEvent('sign_on_failed',{stage:'password',reason:'invalid_password'});S.err='Password is not correct.';return render();}S.signedInEmployee=employee;S.pendingEmployee=null;recordEvent('sign_on_completed',{employeeId:employee.id});S.associateSel=Math.max(0,EMPLOYEES.findIndex(x=>x.id===employee.id));go('associateList');}
+// Sign Off from the main screen: ends the PosSim session (or the demo sign-on) and returns to sign-on.
+// Only between transactions, so nothing is left half done.
+function signOff(){
+  if(S.cart.length||S.cust){S.err='Finish or cancel the transaction before signing off.';return render();}
+  const emp=S.signedInEmployee;
+  recordEvent('sign_off',{employeeId:emp?emp.id:null});
+  addLog('AUTH',(emp?emp.name:'The employee')+' signed off.');
+  if(emp&&emp.possim&&PSA)possimSignOff();
+  S.pendingEmployee=null;S.signedInEmployee=null;S.commissionedAssociate=null;S.err='';S.reauth=false;
+  go('signOnId');
+}
 function signOnCancel(){recordEvent('sign_on_cancelled',{stage:S.screen});if(S.signedInEmployee&&S.signedInEmployee.possim&&PSA)possimSignOff();S.pendingEmployee=null;S.signedInEmployee=null;S.commissionedAssociate=null;S.err='';go('signOnId');}
 function selectAssociate(index){if(index<0||index>=EMPLOYEES.length)return;S.associateSel=index;recordEvent('selection_changed',{field:'commissionedAssociate',before:null,after:EMPLOYEES[index].id,valueRedacted:false,editNumberForField:1});render();}
 function confirmAssociate(){const associate=EMPLOYEES[S.associateSel];if(!associate)return;S.commissionedAssociate=associate;recordEvent('commissioned_associate_selected',{associateId:associate.id,associateName:associate.name});go('sale');}
@@ -554,33 +565,88 @@ function possimDenied(ret,why){
 // Held for a manager: show the Risk Review screen with PosSim's result. A manager then signs in on the
 // Manager Decision screen with their own PosSim account to approve or deny it.
 function possimHold(ret,why){
-  const id=ret.returnId,a=ret.assessment,d=ret.decision||{};
-  const reasons=a&&Array.isArray(a.reasons)?a.reasons.filter(x=>Number(x.points)>0).map(x=>({text:riskText(x.code,x.detail),points:Number(x.points)})):
-    (d.reasonCodes||[]).filter(c=>c===d.governingReason).map(c=>({text:riskText(c),points:null}));
-  openRiskReview({
-    source:'PosSim',level:a?a.level:null,score:a?Number(a.score):null,reasons,priority:d.reviewPriority||null,
-    cause:a?'The risk check rated this return '+String(a.level).toLowerCase()+' risk and is holding it for a manager.':'PosSim is holding this return for a manager: '+riskText(why)+'.',
-    refund:Number(ret.refundTotal),ref:'PosSim return '+id,userLabel:'PosSim manager user name',leaveLabel:'Leave on Hold',
-    leave:()=>{recordEvent('high_risk_approval_result',{backend:'possim',returnId:id,result:'left_on_hold'});addLog('AUTH','Return '+id+' left on hold in PosSim. No refund paid.');S.review=null;S.tender=null;cancelTxn();showMsg('Return '+id+' stays on hold in PosSim. No refund was paid. A manager can approve or deny it later from the manager queue.','sale');},
+  const id=ret.returnId;
+  openRiskReview(Object.assign(possimReview(ret,why),{
+    leaveLabel:'Leave on Hold',
+    leave:()=>{recordEvent('high_risk_approval_result',{backend:'possim',returnId:id,result:'left_on_hold'});addLog('AUTH','Return '+id+' left on hold in PosSim. No refund paid.');S.review=null;S.tender=null;cancelTxn();showMsg('Return '+id+' stays on hold in PosSim. No refund was paid. To decide it later, sign off (F4), sign on as a manager, and choose Held Returns (F3) on the main screen.','sale');},
     decide:async(decision,cred)=>{
-      const gen=S;let res;
-      // Events wait while the manager's credentials are on the session, so none is stored under the manager.
-      if(PSE){await PSE.flushNow(1500);PSE.suspend();}
-      try{res=await withBusy('PosSim','Sending the manager decision to PosSim&hellip;',()=>PSA.managerDecision(id,decision,cred.note||'Decided at register 1',{username:cred.user,password:cred.pw}));}
-      catch(e){if(e.status===403)await checkSessionAfterManager();if(PSE&&!S.reauth)PSE.resume();if(stale(gen))return;
-        recordEvent('high_risk_approval_result',{backend:'possim',returnId:id,decision,result:'rejected',httpStatus:e.status});
-        S.review.err=e.status===401?'PosSim did not accept that manager user name and password.':e.status===403?cred.user+' is not a PosSim manager.':e.message;return render();}
-      if(stale(gen))return;
-      const by=res.managerReview&&res.managerReview.employeeUsername||cred.user;
-      recordEvent('high_risk_approval_result',{backend:'possim',returnId:id,decision,result:decision==='APPROVE'?'approved':'denied',managerUsername:by});
-      addLog('AUTH','Manager '+by+' chose '+decision+' for return '+id+' in PosSim.');
-      await checkSessionAfterManager();
-      if(PSE&&!S.reauth)PSE.resume();
-      if(stale(gen))return;
-      S.review=null;
+      const out=await sendPossimDecision(id,decision,cred);if(!out)return;
+      const {res,by}=out;S.review=null;
       if(res.status==='DENIED'){S.px.status='DENIED';S.tender=null;cancelTxn();return showMsg('The manager denied this refund (signed in as '+by+'). No money is paid, and the return has been removed from the transaction.','sale');}
       applyPossimOutcome(res);
-    }});
+    }}));
+}
+// The Risk Review fields for a held PosSim return: level, score and the rules that added points.
+function possimReview(ret,why){
+  const id=ret.returnId,d=ret.decision||{};why=why||d.governingReason||'';
+  // A fallback hold (the scorer did not answer) carries an 'unscored' assessment: show its reason, not a score.
+  const raw=ret.assessment,unscored=!!(raw&&raw.policyVersion==='unscored'),a=unscored?null:raw;
+  const reasons=a&&Array.isArray(a.reasons)?a.reasons.filter(x=>Number(x.points)>0).map(x=>({text:riskText(x.code,x.detail),points:Number(x.points)})):
+    unscored&&Array.isArray(raw.reasons)?raw.reasons.map(x=>({text:riskText(x.code,x.detail),points:null})):
+    (d.reasonCodes||[]).filter(c=>c===d.governingReason).map(c=>({text:riskText(c),points:null}));
+  if(!reasons.length&&why)reasons.push({text:riskText(why),points:null});
+  return {source:'PosSim',level:a?a.level:null,score:a?Number(a.score):null,reasons,priority:d.reviewPriority||null,
+    cause:a?'The risk check rated this return '+String(a.level).toLowerCase()+' risk and is holding it for a manager.':
+      unscored?'The return has no risk score, so PosSim is holding it for a manager.':'PosSim is holding this return for a manager: '+riskText(why)+'.',
+    refund:Number(ret.refundTotal),ref:'PosSim return '+id,userLabel:'PosSim manager user name'};
+}
+// Send a manager decision with the manager's own credentials. Returns {res, by}, or null when PosSim refused
+// it (the reason is then shown on the Manager Decision screen) or the register was restarted meanwhile.
+async function sendPossimDecision(id,decision,cred){
+  const gen=S;let res;
+  // Events wait while the manager's credentials are on the session, so none is stored under the manager.
+  if(PSE){await PSE.flushNow(1500);PSE.suspend();}
+  try{res=await withBusy('PosSim','Sending the manager decision to PosSim&hellip;',()=>PSA.managerDecision(id,decision,cred.note||'Decided at register 1',{username:cred.user,password:cred.pw}));}
+  catch(e){if(e.status===403)await checkSessionAfterManager();if(PSE&&!S.reauth)PSE.resume();if(stale(gen))return null;
+    recordEvent('high_risk_approval_result',{backend:'possim',returnId:id,decision,result:'rejected',httpStatus:e.status});
+    if(S.review)S.review.err=e.status===401?'PosSim did not accept that manager user name and password.':e.status===403?cred.user+' is not a PosSim manager.':e.message;render();return null;}
+  if(stale(gen))return null;
+  const by=res.managerReview&&res.managerReview.employeeUsername||cred.user;
+  recordEvent('high_risk_approval_result',{backend:'possim',returnId:id,decision,result:decision==='APPROVE'?'approved':'denied',managerUsername:by});
+  addLog('AUTH','Manager '+by+' chose '+decision+' for return '+id+' in PosSim.');
+  await checkSessionAfterManager();
+  if(PSE&&!S.reauth)PSE.resume();
+  if(stale(gen))return null;
+  return {res,by};
+}
+/* ---------- held returns (connected mode, managers) ---------- */
+// PosSim keeps a return that was left on hold as PENDING_MANAGER. A manager lists them here and decides
+// one through the same Risk Review and Manager Decision screens used at tender.
+const TENDER_WORDS={CASH:'cash',ORIGINAL_CARD:'the original card',STORE_CREDIT:'store credit'};
+const heldItems=ret=>(ret.items||[]).map(i=>i.description+' x'+Number(i.quantity));
+function heldLine(ret){
+  const a=ret.assessment&&ret.assessment.policyVersion!=='unscored'?ret.assessment:null,d=ret.decision||{};
+  return 'Return '+ret.returnId+'  ·  '+plain(Number(ret.refundTotal))+'  ·  '+(a?String(a.level).charAt(0)+String(a.level).slice(1).toLowerCase()+' risk '+a.score:'Held')+
+    (d.reviewPriority==='HIGH'?'  ·  High priority':'')+'  ·  '+heldItems(ret).join(', ');
+}
+async function openHeldReturns(){
+  if(!CONN()||!PSA||S.cart.length)return;
+  const emp=S.signedInEmployee,gen=S;
+  const note=lines=>show('heldList',{kind:'msg',label:'Held Returns',head:'Held Returns',lines,ok:()=>go('sale')});
+  if(!emp||emp.role!=='manager'){recordEvent('held_returns_refused',{reason:'not_a_manager'});return note(['Only a PosSim manager can open held returns.','Sign Off (F4), then sign on as a manager, for example manager / dev-password.']);}
+  let list;
+  try{list=await withBusy('PosSim','Loading held returns&hellip;',()=>PSA.heldReturns());}
+  catch(e){if(stale(gen))return;return note([e.status===403?'PosSim says '+emp.name+' is not a manager.':'PosSim could not list held returns: '+e.message]);}
+  if(stale(gen))return;
+  recordEvent('held_returns_listed',{count:list.length});
+  addLog('AUTH',list.length+' return'+(list.length===1?' is':'s are')+' waiting for a manager in PosSim.');
+  if(!list.length)return note(['No returns are waiting for a manager.']);
+  show('heldList',{label:'Held Returns',head:'Held Returns',sub:'Returns waiting for a manager in PosSim. Select one to review.',items:list.map(heldLine),back:()=>go('sale'),ok:i=>openHeld(list[i])});
+}
+function openHeld(ret){
+  if(!ret)return;
+  const id=ret.returnId,cust=ret.returningCustomerId||ret.originalPurchaserId,emp=S.signedInEmployee;
+  recordEvent('held_return_opened',{returnId:id});
+  openRiskReview(Object.assign(possimReview(ret),{
+    items:heldItems(ret),who:cust?'Customer #'+cust:'No customer',user:emp?emp.username||emp.name:'',
+    leaveLabel:'Back to List',leave:()=>{S.review=null;openHeldReturns();},
+    decide:async(decision,cred)=>{
+      const out=await sendPossimDecision(id,decision,cred);if(!out)return;
+      const {res,by}=out;S.review=null;const amt=plain(Number(res.refundTotal));
+      if(res.status==='COMPLETED')return showMsg('Return '+id+' is approved (signed in as '+by+'). PosSim settled the refund of '+amt+(res.tender&&TENDER_WORDS[res.tender.tenderType]?' to '+TENDER_WORDS[res.tender.tenderType]:'')+'.','sale');
+      if(res.status==='DENIED')return showMsg('Return '+id+' is denied (signed in as '+by+'). No money is paid.','sale');
+      showMsg('Return '+id+' is now '+res.status+' in PosSim.','sale');
+    }}));
 }
 // The manager's credentials go as HTTP Basic on the register's session. If PosSim kept the manager on
 // that session, sign it out, so the register is not left with manager rights. The cashier signs on again.
@@ -597,8 +663,8 @@ const RISK_TEXT={HIGH_VALUE:'Refund of $200 or more',SHORT_WINDOW_OPENED:'Opened
 const riskText=(code,detail)=>RISK_TEXT[code]||detail||String(code||'unknown reason').replace(/_/g,' ').toLowerCase();
 // r: {source, level, score, reasons:[{text,points}], priority, cause, refund, ref, userLabel, leaveLabel, leave(), decide(decision,{user,pw,note})}
 function openRiskReview(r){
-  r.err='';r.user='';r.note='';
-  r.items=S.cart.filter(l=>l.type==='return').map(l=>l.no+' '+l.name+' x'+l.qty+(l.ref?' (receipt '+l.ref+')':''));
+  r.err='';r.user=r.user||'';r.note='';
+  if(!r.items)r.items=S.cart.filter(l=>l.type==='return').map(l=>l.no+' '+l.name+' x'+l.qty+(l.ref?' (receipt '+l.ref+')':''));
   S.review=r;
   recordEvent('risk_review_shown',{source:r.source,riskLevel:r.level,riskScore:r.score,reasonCount:r.reasons.length,refundAmount:r.refund});
   addLog('RULE',(r.level?r.level.toUpperCase()+' risk'+(r.score!=null?' (score '+r.score+')':''):'Return held')+'. A manager must approve or deny the refund.');
@@ -607,7 +673,7 @@ function openRiskReview(r){
 function riskReviewBody(r){
   const lv=(r.level||'').toLowerCase();
   const badge='<div class="rr-badge'+(lv?' lv-'+esc(lv):'')+'">'+(lv?esc(lv)+' risk':'Held')+(r.score!=null?'<small>Score '+r.score+' / 100</small>':'<small>No score</small>')+'</div>';
-  const who=S.cust?esc((S.cust.first+' '+S.cust.last).trim()):'No customer';
+  const who=r.who!=null?esc(r.who):S.cust?esc((S.cust.first+' '+S.cust.last).trim()):'No customer';
   const rows=r.reasons.length?r.reasons.map(x=>'<div class="rr-r"><span>'+esc(x.text)+'</span><span>'+(x.points!=null?'+'+x.points:'')+'</span></div>').join(''):'<div class="rr-r"><span>No reasons were sent.</span><span></span></div>';
   return '<div class="rr"><div class="rr-top">'+badge+'<div class="rr-cause">'+esc(r.cause)+(r.priority==='HIGH'?'<b class="rr-pri">High priority</b>':'')+'<span>Refund '+plain(r.refund)+' &middot; '+who+' &middot; '+esc(r.ref)+'</span></div></div>'+
     '<div class="rr-h"><span>Why</span><span>Points</span></div>'+rows+
@@ -928,7 +994,7 @@ function build(){
   case 'associateId':return {m:'associate',label:'Select Associate ID',view:'associateId',onEnter:selectAssociateById,pkeys:[k('Back','Esc',()=>go('associateList')),k('OK','Enter',selectAssociateById)],row:[]};
   // Start a sale or begin the customer-search and profile portion of a return.
   case 'sale':return {m:'sale',label:'Sale',tab:'info',view:'main',body:infoBody('Scan the barcode on the product to be sold.',S.err),scan:{label:'Scan Item or UPC',hint:'Scan or key an item ID or UPC.',id:'scanIn'},onEnter:submitScan,
-    row:[k('Cancel Sale','Esc',()=>{if(!S.cart.length&&!S.cust&&!(window.PosEvents&&window.PosEvents.getActiveSession()))return;cancelTxn();}),k('Help','F1',NA),k('Return Item','F2',startReturn),null,null,k('Sell Non-Merch','F5',NA),null,k('Extended Transaction','F7',NA),gate('tillOperations',k('Register Options','F8',registerOptions)),k('Find Item','F9',NA),S.cart.length?k('Add Tenders','F10',addTenders):null,k('Customer Options','F11',customerOptions),k('Resume Transaction','F12',NA)]};
+    row:[k('Cancel Sale','Esc',()=>{if(!S.cart.length&&!S.cust&&!(window.PosEvents&&window.PosEvents.getActiveSession()))return;cancelTxn();}),k('Help','F1',NA),k('Return Item','F2',startReturn),CONN()&&!S.cart.length?k('Held Returns','F3',openHeldReturns):null,!S.cart.length&&!S.cust?k('Sign Off','F4',signOff):null,k('Sell Non-Merch','F5',NA),null,k('Extended Transaction','F7',NA),gate('tillOperations',k('Register Options','F8',registerOptions)),k('Find Item','F9',NA),S.cart.length?k('Add Tenders','F10',addTenders):null,k('Customer Options','F11',customerOptions),k('Resume Transaction','F12',NA)]};
   case 'custSearch':return {m:'return',label:'Return',view:'modal',head:'Customer Search',sub:'Enter search criteria.',dim:true,list:true,onEnter:doSearch,
     body:custFormHTML(),
     pkeys:[k('Back','Esc',()=>{if(S.custChange){const b=S.custChange.back;S.custChange=null;return go(b);}leaveReturn();}),k('Help','F1',NA),k('Change Country','F5',openCountry),k('Process','F8',doSearch)],row:[]};

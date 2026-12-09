@@ -133,7 +133,9 @@
     // Activity log (docs/api/pos-events.md): 1 to 100 catalog events. Evidence only, never scoring.
     postEvents: events => request('POST', '/pos-events', { body: { events } }),
 
-    // Manager review (docs/api/manager-review.md). Sent with the manager's own credentials as
+    // Manager review (docs/api/manager-review.md). Listing holds needs a MANAGER session; a cashier gets 403.
+    heldReturns: () => request('GET', '/returns', { query: { status: 'PENDING_MANAGER' } }),
+    // The decision is sent with the manager's own credentials as
     // HTTP Basic, so the decision is recorded under the manager and not the signed-in cashier.
     managerDecision: (returnId, decision, note, manager) => request('POST', '/returns/' + id(returnId) + '/manager-decisions', {
       body: { decision, note: note || null },
