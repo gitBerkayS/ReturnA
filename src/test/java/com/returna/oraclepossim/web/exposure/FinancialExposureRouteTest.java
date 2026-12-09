@@ -153,11 +153,14 @@ class FinancialExposureRouteTest {
     void anAuthorizationFailureKeepsOneReservationAndARetryDoesNotDuplicateIt() throws Exception {
         Employee cashier = harness.employee(EmployeeRole.CASHIER);
         long returnId = harness.ready(cashier, harness.customer(), "15.00", "1", "FAILONCE-" + UUID.randomUUID()).returnId();
-        ServletException failure = assertThrows(ServletException.class, () -> mockMvc.perform(
-                post("/api/v1/returns/" + returnId + "/complete")
+        mockMvc.perform(post("/api/v1/returns/" + returnId + "/complete")
                         .with(user(cashier.getUsername()).roles("CASHIER"))
-                        .with(csrf())));
-        assertInstanceOf(IllegalStateException.class, failure.getCause());
+                        .with(csrf()))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("ROUTE_FAILED"))
+                .andExpect(jsonPath("$.message").value("Tender authorization is unavailable"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("authorization unavailable"))));
         assertEquals(TransactionStatus.PENDING_AUTHORIZATION, transactions.findById(returnId).orElseThrow().getStatus());
         assertEquals(ReservationState.RESERVED, reservation(returnId).getState());
 

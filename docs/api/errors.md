@@ -4,7 +4,7 @@ Branch on the HTTP status. Application messages are English text for display and
 
 ## Anonymous callers
 
-`GET /api/v1/transactions` and `GET /api/v1/transactions/{id}` are permitted without a session. Every other route requires an authenticated employee.
+Every API route except `POST /api/v1/auth/login` requires an authenticated employee. Sale lookup is included.
 
 Application errors are rendered by a forward to `/error`. That path is not public. An anonymous caller therefore does not receive the application status or the JSON body. The authentication entry point answers instead:
 
@@ -12,9 +12,9 @@ Application errors are rendered by a forward to `/error`. That path is not publi
 - Empty body
 - `WWW-Authenticate: Basic realm="Realm"`
 
-This covers invalid login, a missing CSRF token on an anonymous unsafe request, a failed public sale lookup, and an unknown path. The statuses in the endpoint pages (`400`, `404`, `409`) are what an authenticated caller receives.
+This covers invalid login, a missing CSRF token on an anonymous unsafe request, an anonymous sale lookup, and an unknown path. The statuses in the endpoint pages (`400`, `404`, `409`) are what an authenticated caller receives.
 
-A successful public sale lookup is `200` for an anonymous caller. Only the failure path is replaced.
+`GET /api/v1/auth/csrf` is public and returns `204`. It sets `XSRF-TOKEN` when the cookie is absent. An anonymous `401` does not.
 
 ## Application errors
 
@@ -57,6 +57,42 @@ A later `complete` on a return already held for financial exposure is `409`. The
 
 `enforcement` is the same object as on the return. A behavioural hold that did not cross a ceiling still uses the Spring error envelope and has no `code`.
 
+## Scope restriction
+
+A blocked create, item change, tender change, completion, or manager `APPROVE` is `409` when persistent restriction enforcement is on and a relevant customer or employee is restricted. The body is not the Spring error envelope. `restrictionId` is present for a manager and omitted for a cashier. Scores and exposure amounts are not included.
+
+```json
+{
+  "status": 409,
+  "code": "SCOPE_RESTRICTED",
+  "message": "Manager approval is required before this operation can continue",
+  "managerApprovalRequired": true,
+  "retryable": false,
+  "scope": "CUSTOMER",
+  "state": "ACTIVE"
+}
+```
+
+`state` can also be `AUTHORIZED` when a grant exists but is expired, exhausted, or smaller than the refund. Scores and exposure amounts are still omitted.
+
+`complete` that is allowed to run and is then held is still `200`. The return `status` is `PENDING_MANAGER`. That is not a completed refund. The rules are in [Restrictions](../restrictions.md).
+
+A manager authorization or recovery conflict (`ReturnCompletionException`) and a validation failure (`RequestValidationException`) return `status`, `error`, `message`, and `path`. `SCOPE_RESTRICTED` keeps the body above and is not this envelope.
+
+## Operational failures
+
+A route that throws, and a behavioural, financial, decision, or restriction write that fails inside settlement, return `500`. The body is the application envelope plus `code`. The message is fixed. The route's own exception text is not included. The return stays `PENDING_AUTHORIZATION` and the reservation stays `RESERVED`. A later `complete` can retry it.
+
+| `code` | Message |
+| --- | --- |
+| `ROUTE_FAILED` | `Tender authorization is unavailable` |
+| `BEHAVIOUR_EVALUATION_FAILED` | `Behavioural evaluation is unavailable` |
+| `FINANCIAL_EVALUATION_FAILED` | `Financial evaluation is unavailable` |
+| `DECISION_PERSISTENCE_FAILED` | `The refund decision could not be stored` |
+| `RESTRICTION_PERSISTENCE_FAILED` | `The operational restriction could not be stored` |
+
+An agent timeout or a response that cannot be correlated is not this table. Those hold the return with `200` and `PENDING_MANAGER`. See [Architecture](../architecture.md#agent-failure).
+
 ## Optimistic locking
 
 Returns use a numeric `@Version`. A conflicting update is `409` with a one-field body, not the envelope above:
@@ -67,4 +103,4 @@ Returns use a numeric `@Version`. A conflicting update is `409` with a one-field
 
 ## Returna agent
 
-`POST /api/v1/evaluate` on port 8081 does not set `spring.web.error.include-message`. A request missing `returnId` or `version` is `400` and the JSON has `timestamp`, `status`, `error`, and `path`. The exception text `returnId and version are required` is not included. The agent has no authentication filter, so this `400` is not replaced by `401`.
+`POST /api/v1/evaluate` on port 8081 does not set `spring.web.error.include-message`. A request missing `returnId` or `version` is `400` and the JSON has `timestamp`, `status`, `error`, and `path`. The exception text `returnId and version are required` is not included. A request without `X-Returna-Token`, or with a different token, is `401` with an empty body and is not scored. A request that has the token and is missing `returnId` or `version` is `400`. The agent does not replace that `400` with an employee `401`.

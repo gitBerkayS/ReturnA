@@ -16,7 +16,9 @@ complete
 
 A selected tender is recorded before this call. The first database transaction also reserves the refund amount and the sale-line quantity, then commits `PENDING_AUTHORIZATION`. The route runs after that commit. `APPROVE` settles only when the reserved amount is inside both exposure ceilings. A route `APPROVE` over a ceiling becomes `PENDING_MANAGER` with `enforcement.code` `STOP_LOSS`. `DENY` releases the reservation. `MANAGER_REVIEW` keeps it. A manager `APPROVE` settles that one return without raising the ceiling. A manager `DENY` releases it.
 
-Exposure changes lock the customer when the return has one, then the employee who opened the return, then the original sale, then the return. Item edits lock the sale and then the return, and they do not take the customer lock. The return row is refreshed after the lock so the status check sees the committed row.
+Exposure changes lock the customer when the return has one, then the employee who opened the return, then the original sale, then the return. While persistent restrictions are off, item edits lock the sale and then the return, and they do not take the customer lock. While `possim.restriction.enforcement=enforce`, return creation, item edits, tender changes, completion, and manager decisions lock the customer, then the involved employees in ascending id order, then the sale, then the return. The return row is refreshed after the lock so the status check sees the committed row.
+
+Persistent restrictions are off by default. When they are on, a qualifying decision can leave an active customer or employee row that later requests cannot settle past. A manager approval of one return does not clear that row. A separate manager decision can grant a bounded amount on that scope until it expires or is used up. Authorizing the scope locks the subject and does not settle the return. Recovering an abandoned authorization uses the full lock order. The trigger rules, the grant, and the `409` body are in [Restrictions](restrictions.md).
 
 ## Local route
 
@@ -24,7 +26,7 @@ Exposure changes lock the customer when the return has one, then the employee wh
 
 ## Returna route
 
-`ReturnaTenderAuthorizationRoute` (`name()` is `returna`) `POST`s the authorization context to `{possim.returna.base-url}/api/v1/evaluate`. The default base URL is `http://localhost:8081`. Connect timeout and read timeout both use `possim.returna.read-timeout` (default `2s`).
+`ReturnaTenderAuthorizationRoute` (`name()` is `returna`) `POST`s the authorization context to `{possim.returna.base-url}/api/v1/evaluate` with header `X-Returna-Token` set to `possim.returna.shared-secret`. The route does not start, and does not call the agent, when that secret is blank. The agent rejects a missing or different token with `401` before it scores. The POS treats that `401` like any other unusable response: the refund is held, not approved. The default base URL is `http://localhost:8081`. Connect timeout and read timeout both use `possim.returna.read-timeout` (default `2s`).
 
 The agent does not read the POS database. The POS sends the return, the original sale time, prices, and a history snapshot.
 
@@ -75,7 +77,7 @@ The POS does not approve when the agent call cannot be correlated.
 
 | Condition | Reason `code` |
 | --- | --- |
-| Connection or timeout failure, empty body, blank `decision`, or a `decision` that is not `APPROVE`, `DENY`, or `MANAGER_REVIEW` | `AGENT_UNAVAILABLE` |
+| Connection or timeout failure, `401`, empty body, blank `decision`, a blank shared secret, or a `decision` that is not `APPROVE`, `DENY`, or `MANAGER_REVIEW` | `AGENT_UNAVAILABLE` |
 | The POS context has no `returnId` or `version`, or the body echoes a different `returnId` or `version` | `STALE_DECISION` |
 
 The stored assessment is `policyVersion` `unscored`, `score` `0`, `level` `MEDIUM`, `decision` `MANAGER_REVIEW`, and one reason with `points` `0`. Return `status` is `PENDING_MANAGER`.
@@ -90,7 +92,7 @@ If the return changes after the request is sent, `complete` responds `409` and d
 
 ## Returna agent
 
-The agent is `returna-agent/`. It listens on port 8081 and exposes one route. It has no security configuration and no database.
+The agent is `returna-agent/`. It listens on port 8081 and exposes one route. It has no employee session and no database. Every request must present `X-Returna-Token`. A matching token is not a refund approval: the POS still applies exposure ceilings, enforced behaviour, and persistent restrictions after the response.
 
 ### `POST /api/v1/evaluate`
 

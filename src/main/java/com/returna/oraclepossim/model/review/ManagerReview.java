@@ -52,6 +52,10 @@ public class ManagerReview {
         this.decidedAt = decidedAt;
     }
 
+    public RetailTransaction getReturnTransaction() {
+        return returnTransaction;
+    }
+
     public Employee getManager() {
         return manager;
     }

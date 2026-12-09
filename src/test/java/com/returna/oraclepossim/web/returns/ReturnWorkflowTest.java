@@ -84,6 +84,8 @@ class ReturnWorkflowTest {
         transactions.save(sale);
 
         mockMvc.perform(get("/api/v1/transactions/" + sale.getId()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/transactions/" + sale.getId()).with(cashierUser()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.receiptNumber").value("100001"))
                 .andExpect(jsonPath("$.items[0].actualUnitPrice").value(closeTo(299.99, 0.001)));

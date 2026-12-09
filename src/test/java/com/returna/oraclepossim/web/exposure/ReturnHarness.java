@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Builds a tendered return through the HTTP API. */
-final class ReturnHarness {
+public final class ReturnHarness {
 
     final MockMvc mockMvc;
     final EmployeeRepository employees;
@@ -35,7 +35,7 @@ final class ReturnHarness {
     final ProductRepository products;
     final RetailTransactionRepository transactions;
 
-    ReturnHarness(MockMvc mockMvc, EmployeeRepository employees, CustomerRepository customers,
+    public ReturnHarness(MockMvc mockMvc, EmployeeRepository employees, CustomerRepository customers,
                   ProductRepository products, RetailTransactionRepository transactions) {
         this.mockMvc = mockMvc;
         this.employees = employees;
@@ -44,17 +44,17 @@ final class ReturnHarness {
         this.transactions = transactions;
     }
 
-    Employee employee(EmployeeRole role) {
+    public Employee employee(EmployeeRole role) {
         String username = role.name().toLowerCase() + "-" + UUID.randomUUID();
         return employees.save(new Employee(username, "hash", role));
     }
 
-    Customer customer() {
+    public Customer customer() {
         String token = UUID.randomUUID().toString().substring(0, 8);
         return customers.save(new Customer("Customer " + token, token + "@example.com", "p" + token));
     }
 
-    ReadyReturn ready(Employee cashier, Customer customer, String price, String quantity, String sku) throws Exception {
+    public ReadyReturn ready(Employee cashier, Customer customer, String price, String quantity, String sku) throws Exception {
         Product product = products.save(new Product(sku, sku, new BigDecimal(price)));
         RetailTransaction sale = new RetailTransaction(
                 TransactionType.SALE, TransactionStatus.COMPLETED, "001", "02",
@@ -90,6 +90,6 @@ final class ReturnHarness {
         return new ReadyReturn(returnId.longValue(), sale.getId(), purchased.getId());
     }
 
-    record ReadyReturn(long returnId, long saleId, long saleLineId) {
+    public record ReadyReturn(long returnId, long saleId, long saleLineId) {
     }
 }

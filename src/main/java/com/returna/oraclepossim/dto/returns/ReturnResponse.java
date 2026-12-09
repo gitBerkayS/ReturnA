@@ -1,5 +1,6 @@
 package com.returna.oraclepossim.dto.returns;
 
+import com.returna.oraclepossim.dto.decision.RefundDecisionResponse;
 import com.returna.oraclepossim.dto.exposure.EnforcementResponse;
 import com.returna.oraclepossim.dto.review.ManagerReviewResponse;
 import com.returna.oraclepossim.dto.risk.AssessmentResponse;
@@ -20,6 +21,7 @@ public record ReturnResponse(
         TenderResponse tender,
         AssessmentResponse assessment,
         ManagerReviewResponse managerReview,
-        EnforcementResponse enforcement
+        EnforcementResponse enforcement,
+        RefundDecisionResponse decision
 ) {
 }

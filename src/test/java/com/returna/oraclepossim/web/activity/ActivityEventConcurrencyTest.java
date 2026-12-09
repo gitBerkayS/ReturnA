@@ -50,6 +50,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -59,6 +61,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = "spring.profiles.active=test")
@@ -177,11 +181,12 @@ class ActivityEventConcurrencyTest {
     @Test
     void aRouteFailureIsCommittedWithoutASuccessfulDecision() throws Exception {
         long returnId = readyReturn("evt-BOOM-" + UUID.randomUUID());
-        ServletException failure = assertThrows(ServletException.class, () -> mockMvc.perform(
-                post("/api/v1/returns/" + returnId + "/complete")
+        mockMvc.perform(post("/api/v1/returns/" + returnId + "/complete")
                         .with(user(cashier.getUsername()).roles("CASHIER"))
-                        .with(csrf())));
-        assertInstanceOf(IllegalStateException.class, failure.getCause());
+                        .with(csrf()))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("ROUTE_FAILED"))
+                .andExpect(content().string(not(containsString("4111111111111111"))));
 
         RetailTransaction stored = transactions.findById(returnId).orElseThrow();
         assertEquals(TransactionStatus.PENDING_AUTHORIZATION, stored.getStatus());

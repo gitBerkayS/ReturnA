@@ -39,6 +39,8 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.closeTo;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -53,6 +55,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -358,9 +361,11 @@ class ActivityEventTest {
         assertFalse(outage.getEvidence().contains("99"));
 
         long boomId = readyReturn("BOOM-SKU", null);
-        ServletException boom = assertThrows(ServletException.class, () -> mockMvc.perform(
-                post("/api/v1/returns/" + boomId + "/complete").with(cashier()).with(csrf())));
-        assertInstanceOf(IllegalStateException.class, boom.getCause());
+        mockMvc.perform(post("/api/v1/returns/" + boomId + "/complete").with(cashier()).with(csrf()))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("ROUTE_FAILED"))
+                .andExpect(jsonPath("$.message").value("Tender authorization is unavailable"))
+                .andExpect(content().string(not(containsString("4111111111111111"))));
         assertEquals(TransactionStatus.PENDING_AUTHORIZATION, transactions.findById(boomId).orElseThrow().getStatus());
         assertEquals(1, count(boomId, ActivityEventType.AUTHORIZATION_ATTEMPTED));
         assertEquals(1, count(boomId, ActivityEventType.AUTHORIZATION_FAILED));

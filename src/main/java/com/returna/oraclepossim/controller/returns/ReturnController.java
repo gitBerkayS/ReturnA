@@ -1,9 +1,11 @@
 package com.returna.oraclepossim.controller.returns;
 
+import com.returna.oraclepossim.dto.returns.AuthorizationRecoveryRequest;
 import com.returna.oraclepossim.dto.returns.CreateReturnRequest;
 import com.returna.oraclepossim.dto.returns.ReturnResponse;
 import com.returna.oraclepossim.dto.returns.SelectTenderRequest;
 import com.returna.oraclepossim.dto.review.ManagerDecisionRequest;
+import com.returna.oraclepossim.service.returns.AuthorizationRecoveryService;
 import com.returna.oraclepossim.service.returns.ReturnService;
 import com.returna.oraclepossim.service.returns.TenderService;
 import com.returna.oraclepossim.service.review.ManagerReviewService;
@@ -28,12 +30,15 @@ public class ReturnController {
     private final ReturnService returnService;
     private final TenderService tenderService;
     private final ManagerReviewService managerReviewService;
+    private final AuthorizationRecoveryService authorizationRecovery;
 
     public ReturnController(ReturnService returnService, TenderService tenderService,
-                            ManagerReviewService managerReviewService) {
+                            ManagerReviewService managerReviewService,
+                            AuthorizationRecoveryService authorizationRecovery) {
         this.returnService = returnService;
         this.tenderService = tenderService;
         this.managerReviewService = managerReviewService;
+        this.authorizationRecovery = authorizationRecovery;
     }
 
     @PostMapping
@@ -74,6 +79,12 @@ public class ReturnController {
     @PostMapping("/{returnId}/manager-decisions")
     public ReturnResponse managerDecision(@PathVariable Long returnId, @RequestBody ManagerDecisionRequest request) {
         return managerReviewService.decide(returnId, request);
+    }
+
+    @PostMapping("/{returnId}/authorization-recovery")
+    public ReturnResponse recoverAuthorization(@PathVariable Long returnId,
+                                               @RequestBody AuthorizationRecoveryRequest request) {
+        return authorizationRecovery.recover(returnId, request);
     }
 
     @PostMapping("/evaluate")

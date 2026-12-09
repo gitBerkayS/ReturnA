@@ -7,6 +7,7 @@ import com.returna.oraclepossim.model.identity.Employee;
 import com.returna.oraclepossim.model.transaction.RetailTransaction;
 import com.returna.oraclepossim.repository.activity.ActivityEventRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
+import com.returna.oraclepossim.service.exposure.ExposureClock;
 import com.returna.oraclepossim.service.identity.CurrentEmployee;
 import com.returna.oraclepossim.service.returns.RefundCalculator;
 import org.springframework.beans.factory.annotation.Value;
@@ -17,7 +18,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -30,15 +30,18 @@ public class ActivityEventRecorder {
     private final ActivityEventRepository events;
     private final RetailTransactionRepository transactions;
     private final CurrentEmployee currentEmployee;
+    private final ExposureClock clock;
     private final TransactionTemplate failureTransaction;
     private final String currency;
 
     public ActivityEventRecorder(ActivityEventRepository events, RetailTransactionRepository transactions,
-                                 CurrentEmployee currentEmployee, PlatformTransactionManager transactionManager,
+                                 CurrentEmployee currentEmployee, ExposureClock clock,
+                                 PlatformTransactionManager transactionManager,
                                  @Value("${possim.currency:CAD}") String currency) {
         this.events = events;
         this.transactions = transactions;
         this.currentEmployee = currentEmployee;
+        this.clock = clock;
         this.failureTransaction = new TransactionTemplate(transactionManager);
         this.currency = currency;
     }
@@ -54,7 +57,7 @@ public class ActivityEventRecorder {
         events.saveAndFlush(new ActivityEvent(
                 UUID.randomUUID().toString(),
                 draft.type(),
-                Instant.now(),
+                clock.instant(),
                 draft.actor(),
                 draft.actor().getRole(),
                 draft.actor().getUsername(),
@@ -80,24 +83,33 @@ public class ActivityEventRecorder {
     }
 
     public void recordRouteFailure(Long returnId) {
-        failureTransaction.executeWithoutResult(status -> {
-            RetailTransaction returnTx = transactions.findById(returnId).orElse(null);
-            if (returnTx == null) {
-                return;
-            }
-            String correlation = openAuthorizationCorrelation(returnId).orElse(null);
-            if (correlation == null) {
-                return;
-            }
-            append(new ActivityEventDraft(
-                    ActivityEventType.AUTHORIZATION_FAILED,
-                    currentEmployee.require(),
-                    returnTx,
-                    RefundCalculator.total(returnTx.getLines()),
-                    ActivityOutcome.FAILED,
-                    correlation,
-                    "return:" + returnId + ":failed:" + correlation,
-                    ActivityEvidence.json(Map.of("reason", ROUTE_FAILED))));
-        });
+        failureTransaction.executeWithoutResult(status -> writeFailure(returnId, ROUTE_FAILED, false));
+    }
+
+    public void recordOperationalFailure(Long returnId, String reason) {
+        failureTransaction.executeWithoutResult(status -> writeFailure(returnId, reason, true));
+    }
+
+    private void writeFailure(Long returnId, String reason, boolean includeReasonInKey) {
+        RetailTransaction returnTx = transactions.findById(returnId).orElse(null);
+        if (returnTx == null) {
+            return;
+        }
+        String correlation = openAuthorizationCorrelation(returnId).orElse(null);
+        if (correlation == null) {
+            return;
+        }
+        String dedup = includeReasonInKey
+                ? "return:" + returnId + ":failed:" + correlation + ":" + reason
+                : "return:" + returnId + ":failed:" + correlation;
+        append(new ActivityEventDraft(
+                ActivityEventType.AUTHORIZATION_FAILED,
+                currentEmployee.require(),
+                returnTx,
+                RefundCalculator.total(returnTx.getLines()),
+                ActivityOutcome.FAILED,
+                correlation,
+                dedup,
+                ActivityEvidence.json(Map.of("reason", reason))));
     }
 }

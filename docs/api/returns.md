@@ -11,11 +11,11 @@ The client does not set `status`. Item edits are allowed only in `IN_PROGRESS` a
 | `IN_PROGRESS` | Opened, and no items are selected. |
 | `READY_FOR_TENDER` | At least one item is selected. A tender may be selected. |
 | `PENDING_AUTHORIZATION` | `complete` has committed and is waiting for the authorization route, or a later apply step rejected the decision and left this status in place. |
-| `PENDING_MANAGER` | The authorization decision was `MANAGER_REVIEW`. The refund is not settled. |
+| `PENDING_MANAGER` | Held for the route, for stop-loss, for enforced behaviour, or for a scope the grant does not cover. The refund is not settled. |
 | `DENIED` | The authorization decision or the manager decision was `DENY`. Purchased quantity is not consumed. |
 | `COMPLETED` | The refund is settled. This return's quantities count against the sale for every other return. |
 
-`APPROVE` is an authorization decision, not a return status. A manager `APPROVE` and a route `APPROVE` both store `COMPLETED`. The status enum also contains `APPROVED` and `CANCELLED`. No implemented route assigns them. `complete` rejects a return that is already `CANCELLED`.
+`APPROVE` is an authorization decision, not a return status. A manager `APPROVE` and a route `APPROVE` both store `COMPLETED`. The status enum also contains `APPROVED`, which no route assigns. `CANCELLED` is assigned only by [authorization recovery](frontend-integration.md#abandoned-authorization) of a `PENDING_AUTHORIZATION` return. `complete` rejects a return that is already `CANCELLED`.
 
 A selected tender is not a settled refund. `tender` is present after `PUT .../tender` while `status` is still `READY_FOR_TENDER`. The refund is settled only when `status` becomes `COMPLETED`. On `DENIED` and `PENDING_MANAGER` the tender remains the selection made before authorization.
 
@@ -33,6 +33,7 @@ A selected tender is not a settled refund. `tender` is present after `PUT .../te
 | `PENDING_AUTHORIZATION` | `complete` again | One of the three outcomes above |
 | `PENDING_MANAGER` | Manager `APPROVE` | `COMPLETED` |
 | `PENDING_MANAGER` | Manager `DENY` | `DENIED` |
+| `PENDING_AUTHORIZATION` | Manager authorization recovery | `CANCELLED` |
 
 `complete` sets `PENDING_AUTHORIZATION` and commits that status before it calls the route. A client that reads the return during the call can observe `PENDING_AUTHORIZATION`. If the return's version no longer matches when the decision comes back, the response is `409` and the stored status is left as it is, which can remain `PENDING_AUTHORIZATION`. Calling `complete` again is valid from that status.
 
@@ -99,9 +100,10 @@ Values are trimmed and then matched exactly. Any other value is `400`.
 | `currency` | string | `possim.currency`. Default `CAD`. |
 | `items` | array | [Return items](#return-item). |
 | `tender` | object or null | Selected tender, if any. |
-| `assessment` | object or null | Stored authorization assessment. Null until a route writes one. The `local` route does not write one. A stop-loss hold does not change this object. |
+| `assessment` | object or null | Stored authorization-route assessment. Null until a route writes one. The `local` route does not write one. A stop-loss hold or a behavioural hold does not change this object. |
 | `managerReview` | object or null | Present after a manager decision. See [Manager review](manager-review.md). |
 | `enforcement` | object or null | Present when automatic settlement was stopped for financial exposure. Null on an ordinary approval and on a behavioural hold that is inside the exposure ceilings. |
+| `decision` | object or null | Unified refund decision recorded when `complete` applies an authorization result. Null before that. See [Decision](#decision). |
 
 ### Return item
 
@@ -137,6 +139,40 @@ Written when the authorization result includes an assessment. `decision` here is
 | `policyVersion` | string | `returna-policy-v1`, or `unscored` for a fallback hold. |
 | `reasons` | array | `{ "code", "points", "detail" }`. |
 
+### Decision
+
+`decision` is the backend settlement outcome. It is separate from `assessment`, which stays the authorization route's own score. The client does not calculate this object.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `outcome` | string | `APPROVE`, `MANAGER_REVIEW`, or `DENY`. |
+| `governingReason` | string | The reason that determined `outcome`. Other applicable reasons are still listed. |
+| `reasonCodes` | array | Every reason that was evaluated, including ones that did not govern. |
+| `mode` | string | `SHADOW` or `ENFORCE`, the behavioural mode at decision time. |
+| `behaviourApplied` | boolean | `true` when the behavioural recommendation was an input. `false` in shadow mode. |
+| `behaviourRecommendation` | string or null | `NORMAL`, `ELEVATED`, `MANAGER_APPROVAL_RECOMMENDED`, or `HIGH_PRIORITY_REVIEW`. Null in shadow mode. |
+| `transactionScore` | number or null | Capped transaction score. Null in shadow mode. |
+| `customerScore` | number or null | Capped customer score. Null when the sale has no customer, and in shadow mode. |
+| `employeeScore` | number or null | Capped employee score. Null in shadow mode. |
+| `behaviourPolicyVersion` | string | Behaviour policy configured for this decision. |
+| `exposurePolicyVersion` | string | Exposure policy copied from the projection. |
+| `authorizationPolicyVersion` | string or null | Route assessment policy, when the route sent one. |
+| `route` | string | Authorization route name. |
+| `elevatedAt`, `managerAt`, `highPriorityAt` | number | Thresholds copied onto the decision. |
+| `managerReviewRequired` | boolean | `true` when `outcome` is `MANAGER_REVIEW`. |
+| `reviewPriority` | string or null | `STANDARD` or `HIGH` when a manager must review. Null otherwise. |
+| `decidedAt` | string | ISO-8601 instant. |
+| `currency` | string | Currency of the exposure snapshot. |
+| `amount` | number | Refund amount used in the exposure projection. |
+| `exposureExceeded` | boolean | `true` when a customer or employee ceiling was exceeded. |
+| `exposureScopes` | array | Customer scope when the sale has a customer, then the employee scope. Same shape as `enforcement.scopes`. |
+
+Reason codes: `ROUTE_APPROVE`, `ROUTE_MANAGER_REVIEW`, `ROUTE_DENY`, `STOP_LOSS`, `EXPOSURE_WITHIN_LIMIT`, `BEHAVIOUR_NORMAL`, `BEHAVIOUR_ELEVATED`, `BEHAVIOUR_MANAGER_APPROVAL_RECOMMENDED`, `BEHAVIOUR_HIGH_PRIORITY_REVIEW`, `BEHAVIOUR_SHADOW`, `SCOPE_RESTRICTED`.
+
+A route `DENY` stays `DENY`. A behavioural recommendation does not deny a refund. `NORMAL` and `ELEVATED` do not block settlement. `MANAGER_APPROVAL_RECOMMENDED` and `HIGH_PRIORITY_REVIEW` hold the current return when `mode` is `ENFORCE`. `HIGH` sets `reviewPriority` to `HIGH`. Stop-loss also holds, and it does not turn a route denial into a hold. Shadow mode records `BEHAVIOUR_SHADOW` and does not use the score.
+
+`SCOPE_RESTRICTED` is added when persistent restriction enforcement is on and an active customer or employee scope would otherwise let this return settle, or when this decision is about to create that scope and the route would have approved. A denial is not converted. The scope rules are in [Restrictions](../restrictions.md). With enforcement off, none of these routes return `409` `SCOPE_RESTRICTED`.
+
 `POST /api/v1/returns` for seeded sale `1` (the three seed sales occupy ids 1–3 on an empty database):
 
 ```json
@@ -150,7 +186,9 @@ Written when the authorization result includes an assessment. `decision` here is
   "items": [],
   "tender": null,
   "assessment": null,
-  "managerReview": null
+  "managerReview": null,
+  "enforcement": null,
+  "decision": null
 }
 ```
 
@@ -176,6 +214,7 @@ Access: employee. CSRF required. Success: `201` and a [return object](#return-ob
 | `404` | No transaction has that id | `Transaction {id} was not found` |
 | `409` | The transaction is not a sale | `A return cannot be created from another return` |
 | `409` | The sale is not `COMPLETED` | `An incomplete sale cannot be returned` |
+| `409` | Restriction enforcement is on and the sale's customer or the caller is restricted | [Scope restriction](errors.md#scope-restriction). The return is not created. |
 
 ## `GET /api/v1/returns/{returnId}`
 
@@ -216,6 +255,7 @@ Access: employee. CSRF required. Success: `201` and a [return item](#return-item
 | `400` | Missing line id, unknown line, line from another sale, quantity not positive, quantity above the remainder, unknown reason or condition, or a client price. |
 | `404` | Return id is missing or is not a return. |
 | `409` | The line is already on this return, or `status` is not editable. Message when not editable: `Return {returnId} can no longer be changed`. |
+| `409` | Restriction enforcement is on and the return's customer, its opener, or the caller is restricted | [Scope restriction](errors.md#scope-restriction). The item is not added. |
 
 The response that creates the line can echo the submitted quantity scale (`0.5`). A later `GET` serializes the persisted scale (`0.5000`).
 
@@ -248,6 +288,7 @@ Access: employee. CSRF required. Success: `200` and the return item.
 | `400` | Quantity or price rules fail | Same messages as add. |
 | `404` | Return id is missing or is not a return | `Return {returnId} was not found` |
 | `409` | `status` is not editable | `Return {returnId} can no longer be changed` |
+| `409` | Restriction enforcement is on and the return's customer, its opener, or the caller is restricted | [Scope restriction](errors.md#scope-restriction) |
 
 ## `DELETE /api/v1/returns/{returnId}/items/{returnItemId}`
 
@@ -260,6 +301,7 @@ Access: employee. CSRF required. Success: `204` with an empty body.
 | `400` | The item is not on this return. |
 | `404` | The return does not exist. |
 | `409` | `status` is not editable. |
+| `409` | Restriction enforcement is on and the return's customer, its opener, or the caller is restricted. [Scope restriction](errors.md#scope-restriction). |
 
 ## `PUT /api/v1/returns/{returnId}/tender`
 
@@ -285,6 +327,7 @@ Access: employee. CSRF required. Success: `200` and the [return object](#return-
 | `400` | `amount` is present | Client price message under [Refund amount](#refund-amount) |
 | `400` | Calculated total is not positive | `Refund total must be greater than zero` |
 | `409` | Status is not `READY_FOR_TENDER`, or the return has no items | `Add items before selecting a refund tender`, or `Return has no items` |
+| `409` | Restriction enforcement is on and the return's customer, its opener, or the caller is restricted | [Scope restriction](errors.md#scope-restriction). The tender is not changed. |
 
 ## `POST /api/v1/returns/{returnId}/complete`
 
@@ -330,8 +373,10 @@ Projected exposure is settled exposure inside the window, plus earlier unresolve
 | `409` | No items | `Return has no items` |
 | `409` | Already `COMPLETED` | `Return is already completed` |
 | `409` | `DENIED` | `A denied return cannot be completed` |
+| `409` | `PENDING_MANAGER` while restriction enforcement is on and the customer, opener, or caller is restricted | [Scope restriction](errors.md#scope-restriction). This is checked before the waiting-for-manager and stop-loss bodies. |
 | `409` | `PENDING_MANAGER` without a stop-loss record | `Return is waiting for manager review` |
 | `409` | `PENDING_MANAGER` after stop-loss | Same message, plus `code` `STOP_LOSS` and `enforcement`. See [Errors](errors.md#stop-loss). |
+| `409` | `READY_FOR_TENDER` while restriction enforcement is on and the customer, opener, or caller is restricted | [Scope restriction](errors.md#scope-restriction). No reservation is claimed. |
 | `409` | `CANCELLED` | `A cancelled return cannot be completed` |
 | `409` | Not linked to a sale | `Return is not linked to an original sale` |
 | `409` | The return changed while the route was in progress | `The return changed before the authorization decision could be applied` |

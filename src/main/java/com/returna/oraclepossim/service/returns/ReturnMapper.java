@@ -2,6 +2,7 @@ package com.returna.oraclepossim.service.returns;
 
 import com.returna.oraclepossim.authorization.ReturnAuthorizationContext;
 import com.returna.oraclepossim.authorization.ReturnLineContext;
+import com.returna.oraclepossim.dto.decision.RefundDecisionResponse;
 import com.returna.oraclepossim.dto.returns.ReturnItemResponse;
 import com.returna.oraclepossim.dto.returns.ReturnResponse;
 import com.returna.oraclepossim.dto.returns.TenderResponse;
@@ -14,6 +15,8 @@ import com.returna.oraclepossim.model.transaction.RetailTransactionLine;
 import com.returna.oraclepossim.model.transaction.TenderLine;
 import com.returna.oraclepossim.repository.review.ManagerReviewRepository;
 import com.returna.oraclepossim.repository.risk.RiskAssessmentRepository;
+import com.returna.oraclepossim.repository.decision.RefundDecisionRepository;
+import com.returna.oraclepossim.service.decision.RefundDecisionMapper;
 import com.returna.oraclepossim.service.exposure.EnforcementMapper;
 import com.returna.oraclepossim.service.risk.ReturnHistoryAssembler;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,15 +33,20 @@ public class ReturnMapper {
     private final RiskAssessmentRepository assessments;
     private final ManagerReviewRepository reviews;
     private final EnforcementMapper enforcement;
+    private final RefundDecisionRepository decisions;
+    private final RefundDecisionMapper decisionMapper;
 
     public ReturnMapper(@Value("${possim.currency:CAD}") String currency, ReturnHistoryAssembler history,
                         RiskAssessmentRepository assessments, ManagerReviewRepository reviews,
-                        EnforcementMapper enforcement) {
+                        EnforcementMapper enforcement, RefundDecisionRepository decisions,
+                        RefundDecisionMapper decisionMapper) {
         this.currency = currency;
         this.history = history;
         this.assessments = assessments;
         this.reviews = reviews;
         this.enforcement = enforcement;
+        this.decisions = decisions;
+        this.decisionMapper = decisionMapper;
     }
 
     public String currency() {
@@ -87,7 +95,8 @@ public class ReturnMapper {
                 tender,
                 assessment(returnTx.getId()),
                 review(returnTx.getId()),
-                enforcement.find(returnTx.getId()));
+                enforcement.find(returnTx.getId()),
+                decision(returnTx.getId()));
     }
 
     public ReturnAuthorizationContext toContext(RetailTransaction returnTx, BigDecimal refundTotal) {
@@ -125,6 +134,13 @@ public class ReturnMapper {
                 tenderType,
                 lines,
                 history.snapshot(returnTx));
+    }
+
+    private RefundDecisionResponse decision(Long returnId) {
+        if (returnId == null) {
+            return null;
+        }
+        return decisions.findByReturnTransactionId(returnId).map(decisionMapper::toResponse).orElse(null);
     }
 
     private AssessmentResponse assessment(Long returnId) {

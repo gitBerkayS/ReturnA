@@ -242,6 +242,42 @@ class FinancialExposureTest {
     }
 
     @Test
+    void aManagerNoteUsesTheJustificationTrim() throws Exception {
+        Employee cashier = harness.employee(EmployeeRole.CASHIER);
+        Employee manager = harness.employee(EmployeeRole.MANAGER);
+        long controlsOnly = harness.ready(cashier, harness.customer(), "1000.01", "1", sku()).returnId();
+        complete(cashier, controlsOnly).andExpect(jsonPath("$.status").value("PENDING_MANAGER"));
+        mockMvc.perform(post("/api/v1/returns/" + controlsOnly + "/manager-decisions")
+                        .with(user(manager.getUsername()).roles("MANAGER"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\",\"note\":\"" + "\\u0001".repeat(8) + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.managerReview.note").value(nullValue()));
+
+        long padded = harness.ready(cashier, harness.customer(), "1000.01", "1", sku()).returnId();
+        complete(cashier, padded).andExpect(jsonPath("$.status").value("PENDING_MANAGER"));
+        mockMvc.perform(post("/api/v1/returns/" + padded + "/manager-decisions")
+                        .with(user(manager.getUsername()).roles("MANAGER"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"DENY\",\"note\":\"\\u0001Desk verified\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.managerReview.note").value("Desk verified"));
+
+        long tooLong = harness.ready(cashier, harness.customer(), "1000.01", "1", sku()).returnId();
+        complete(cashier, tooLong).andExpect(jsonPath("$.status").value("PENDING_MANAGER"));
+        mockMvc.perform(post("/api/v1/returns/" + tooLong + "/manager-decisions")
+                        .with(user(manager.getUsername()).roles("MANAGER"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"DENY\",\"note\":\"" + "a".repeat(1001) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Manager note must be 1000 characters or fewer"));
+        assertEquals(TransactionStatus.PENDING_MANAGER, transactions.findById(tooLong).orElseThrow().getStatus());
+    }
+
+    @Test
     void managerDenialReleasesExposure() throws Exception {
         Employee cashier = harness.employee(EmployeeRole.CASHIER);
         Employee manager = harness.employee(EmployeeRole.MANAGER);

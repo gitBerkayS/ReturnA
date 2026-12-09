@@ -26,7 +26,10 @@ import com.returna.oraclepossim.repository.transaction.RetailTransactionReposito
 import com.returna.oraclepossim.service.activity.ActivityEventDraft;
 import com.returna.oraclepossim.service.activity.ActivityEventRecorder;
 import com.returna.oraclepossim.service.activity.ActivityEvidence;
+import com.returna.oraclepossim.service.exposure.FinancialLockOrder;
 import com.returna.oraclepossim.service.identity.CurrentEmployee;
+import com.returna.oraclepossim.service.restriction.RestrictionGuard;
+import com.returna.oraclepossim.service.restriction.RestrictionPolicy;
 import jakarta.persistence.EntityManager;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -49,10 +52,14 @@ public class ReturnService {
     private final ReturnMapper mapper;
     private final ActivityEventRecorder events;
     private final EntityManager entityManager;
+    private final FinancialLockOrder locks;
+    private final RestrictionPolicy restrictionPolicy;
+    private final RestrictionGuard restrictions;
 
     public ReturnService(RetailTransactionRepository transactions, RetailTransactionLineRepository lines,
                          ExposureReservationRepository reservations, CurrentEmployee currentEmployee,
-                         ReturnMapper mapper, ActivityEventRecorder events, EntityManager entityManager) {
+                         ReturnMapper mapper, ActivityEventRecorder events, EntityManager entityManager,
+                         FinancialLockOrder locks, RestrictionPolicy restrictionPolicy, RestrictionGuard restrictions) {
         this.transactions = transactions;
         this.lines = lines;
         this.reservations = reservations;
@@ -60,6 +67,9 @@ public class ReturnService {
         this.mapper = mapper;
         this.events = events;
         this.entityManager = entityManager;
+        this.locks = locks;
+        this.restrictionPolicy = restrictionPolicy;
+        this.restrictions = restrictions;
     }
 
     @Transactional
@@ -76,6 +86,11 @@ public class ReturnService {
             throw new SaleNotReturnableException("An incomplete sale cannot be returned");
         }
         Employee employee = currentEmployee.require();
+        if (restrictionPolicy.enabled()) {
+            Long customerId = sale.getCustomer() == null ? null : sale.getCustomer().getId();
+            locks.lockSubjects(customerId, employee.getId());
+            restrictions.assertClear(sale.getCustomer(), employee);
+        }
         RetailTransaction returnTx = new RetailTransaction(
                 TransactionType.RETURN,
                 TransactionStatus.IN_PROGRESS,
@@ -258,18 +273,24 @@ public class ReturnService {
      * may already be in this persistence context.
      */
     private RetailTransaction lockEditableReturn(Long returnId) {
-        currentEmployee.require();
-        RetailTransaction preview = requireReturn(returnId);
-        lockOriginalSale(preview);
-        RetailTransaction returnTx = transactions.findLockedById(returnId)
-                .orElseThrow(() -> new ReturnNotFoundException(returnId));
-        entityManager.refresh(returnTx);
-        if (returnTx.getType() != TransactionType.RETURN) {
-            throw new ReturnNotFoundException(returnId);
+        Employee actor = currentEmployee.require();
+        RetailTransaction returnTx;
+        if (restrictionPolicy.enabled()) {
+            returnTx = locks.lockReturn(returnId, actor.getId());
+        } else {
+            RetailTransaction preview = requireReturn(returnId);
+            lockOriginalSale(preview);
+            returnTx = transactions.findLockedById(returnId)
+                    .orElseThrow(() -> new ReturnNotFoundException(returnId));
+            entityManager.refresh(returnTx);
+            if (returnTx.getType() != TransactionType.RETURN) {
+                throw new ReturnNotFoundException(returnId);
+            }
         }
         if (!ReturnStatePolicy.canEditItems(returnTx.getStatus())) {
             throw new ReturnNotEditableException("Return " + returnId + " can no longer be changed");
         }
+        restrictions.assertClear(returnTx, actor);
         return returnTx;
     }
 
