@@ -10,6 +10,8 @@ import com.returna.oraclepossim.exception.returns.ReturnNotEditableException;
 import com.returna.oraclepossim.exception.returns.ReturnNotFoundException;
 import com.returna.oraclepossim.exception.returns.SaleNotReturnableException;
 import com.returna.oraclepossim.exception.transaction.TransactionNotFoundException;
+import com.returna.oraclepossim.model.activity.ActivityEventType;
+import com.returna.oraclepossim.model.activity.ActivityOutcome;
 import com.returna.oraclepossim.model.identity.Employee;
 import com.returna.oraclepossim.model.transaction.ItemCondition;
 import com.returna.oraclepossim.model.transaction.RetailTransaction;
@@ -21,6 +23,9 @@ import com.returna.oraclepossim.model.transaction.TransactionType;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionLineRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
 import com.returna.oraclepossim.repository.transaction.TenderLineRepository;
+import com.returna.oraclepossim.service.activity.ActivityEventDraft;
+import com.returna.oraclepossim.service.activity.ActivityEventRecorder;
+import com.returna.oraclepossim.service.activity.ActivityEvidence;
 import com.returna.oraclepossim.service.identity.CurrentEmployee;
 
 import org.springframework.stereotype.Service;
@@ -28,7 +33,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 @Service
 public class ReturnService {
@@ -38,14 +46,17 @@ public class ReturnService {
     private final TenderLineRepository tenders;
     private final CurrentEmployee currentEmployee;
     private final ReturnMapper mapper;
+    private final ActivityEventRecorder events;
 
     public ReturnService(RetailTransactionRepository transactions, RetailTransactionLineRepository lines,
-                         TenderLineRepository tenders, CurrentEmployee currentEmployee, ReturnMapper mapper) {
+                         TenderLineRepository tenders, CurrentEmployee currentEmployee, ReturnMapper mapper,
+                         ActivityEventRecorder events) {
         this.transactions = transactions;
         this.lines = lines;
         this.tenders = tenders;
         this.currentEmployee = currentEmployee;
         this.mapper = mapper;
+        this.events = events;
     }
 
     @Transactional
@@ -71,7 +82,17 @@ public class ReturnService {
                 employee);
         returnTx.setOriginalTransaction(sale);
         returnTx.setCustomer(sale.getCustomer());
-        return mapper.toResponse(transactions.save(returnTx));
+        RetailTransaction saved = transactions.save(returnTx);
+        events.append(new ActivityEventDraft(
+                ActivityEventType.RETURN_OPENED,
+                employee,
+                saved,
+                RefundCalculator.money(BigDecimal.ZERO),
+                ActivityOutcome.COMMITTED,
+                null,
+                "return:" + saved.getId() + ":opened",
+                null));
+        return mapper.toResponse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -119,6 +140,8 @@ public class ReturnService {
             returnTx.getLines().add(saved);
         }
         refreshProgress(returnTx);
+        recordLine(ActivityEventType.RETURN_LINE_ADDED, currentEmployee.require(), returnTx, saved,
+                null, null, null, false);
         return mapper.toItem(saved);
     }
 
@@ -132,6 +155,9 @@ public class ReturnService {
         }
         RetailTransactionLine item = lines.findByIdAndTransactionId(returnItemId, returnId)
                 .orElseThrow(() -> new RequestValidationException("Return item " + returnItemId + " was not found"));
+        BigDecimal previousQuantity = item.getQuantity();
+        String previousReason = item.getReason();
+        String previousCondition = item.getCondition();
         if (request.quantity() != null) {
             BigDecimal quantity = requirePositiveQuantity(request.quantity());
             RetailTransactionLine original = item.getOriginalSaleLine();
@@ -153,6 +179,16 @@ public class ReturnService {
             item.setCondition(parseCondition(request.condition()));
         }
         refreshProgress(returnTx);
+        boolean quantityChanged = item.getQuantity().compareTo(previousQuantity) != 0;
+        boolean reasonChanged = !Objects.equals(item.getReason(), previousReason);
+        boolean conditionChanged = !Objects.equals(item.getCondition(), previousCondition);
+        if (quantityChanged || reasonChanged || conditionChanged) {
+            recordLine(ActivityEventType.RETURN_LINE_UPDATED, currentEmployee.require(), returnTx, item,
+                    quantityChanged ? previousQuantity : null,
+                    reasonChanged ? previousReason : null,
+                    conditionChanged ? previousCondition : null,
+                    false);
+        }
         return mapper.toItem(item);
     }
 
@@ -165,6 +201,8 @@ public class ReturnService {
         returnTx.getLines().remove(item);
         lines.delete(item);
         refreshProgress(returnTx);
+        recordLine(ActivityEventType.RETURN_LINE_REMOVED, currentEmployee.require(), returnTx, item,
+                null, null, null, returnTx.getLines().isEmpty());
     }
 
     @Transactional
@@ -319,6 +357,46 @@ public class ReturnService {
         } catch (IllegalArgumentException ex) {
             throw new RequestValidationException("Item condition must be one of NEW, OPENED, DAMAGED, USED");
         }
+    }
+
+    private void recordLine(ActivityEventType type, Employee actor, RetailTransaction returnTx,
+                            RetailTransactionLine item, BigDecimal previousQuantity, String previousReason,
+                            String previousCondition, boolean tenderCleared) {
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("lineId", item.getId());
+        RetailTransactionLine original = item.getOriginalSaleLine();
+        evidence.put("saleLineId", original == null ? null : original.getId());
+        evidence.put("sku", item.getProduct().getSku());
+        evidence.put("quantity", plain(item.getQuantity()));
+        if (previousQuantity != null) {
+            evidence.put("previousQuantity", plain(previousQuantity));
+        }
+        evidence.put("reason", item.getReason());
+        if (previousReason != null) {
+            evidence.put("previousReason", previousReason);
+        }
+        evidence.put("condition", item.getCondition());
+        if (previousCondition != null) {
+            evidence.put("previousCondition", previousCondition);
+        }
+        evidence.put("lineAmount", RefundCalculator.lineAmount(item.getQuantity(), RefundCalculator.unitPrice(item))
+                .toPlainString());
+        if (tenderCleared) {
+            evidence.put("tenderCleared", true);
+        }
+        events.append(new ActivityEventDraft(
+                type,
+                actor,
+                returnTx,
+                RefundCalculator.total(returnTx.getLines()),
+                ActivityOutcome.COMMITTED,
+                null,
+                null,
+                ActivityEvidence.json(evidence)));
+    }
+
+    private static String plain(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
     }
 
     private static boolean blank(String value) {
