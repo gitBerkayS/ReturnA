@@ -34,6 +34,10 @@ public interface RetailTransactionRepository extends JpaRepository<RetailTransac
 
     List<RetailTransaction> findByEmployeeIdIn(Collection<Long> employeeIds);
 
+    List<RetailTransaction> findByCustomerIdAndType(Long customerId, TransactionType type);
+
+    List<RetailTransaction> findByEmployeeIdAndType(Long employeeId, TransactionType type);
+
     @EntityGraph(attributePaths = {"lines", "lines.product"})
     List<RetailTransaction> findByCustomerIdAndTypeAndStatus(
             Long customerId, TransactionType type, TransactionStatus status);

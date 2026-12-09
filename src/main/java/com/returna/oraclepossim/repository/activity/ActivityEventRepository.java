@@ -22,6 +22,8 @@ public interface ActivityEventRepository extends JpaRepository<ActivityEvent, Lo
 
     List<ActivityEvent> findByCorrelationId(String correlationId);
 
+    List<ActivityEvent> findByReturnTransactionIdIn(Collection<Long> returnTransactionIds);
+
     List<ActivityEvent> findByReturnTransactionIdOrderByOccurredAtAscIdAsc(Long returnTransactionId);
 
     List<ActivityEvent> findByEmployeeIdInOrReturnEmployeeIdIn(Collection<Long> employeeIds,
