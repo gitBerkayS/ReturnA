@@ -24,8 +24,10 @@ Session, CSRF, and login are in [Authentication](authentication.md).
 
 ## Cashier sequence
 
+### Receipt return
+
 1. `GET /api/v1/auth/csrf`, then `POST /api/v1/auth/login`. Keep the session cookie and send `X-XSRF-TOKEN` on every unsafe method.
-2. `GET /api/v1/transactions?receiptNumber=...` and open `POST /api/v1/returns` with `originalTransactionId`. The client does not send a price or a total.
+2. `GET /api/v1/transactions?receiptNumber=...` (sale includes `customerId` when the sale had a purchaser). Load remaining qty from `GET /api/v1/customers/{customerId}/purchases` for that purchaser before offering lines. The returning customer may differ; do not use the returning customer's purchases for sale-line remainder. Open `POST /api/v1/returns` with `originalTransactionId`. The client does not send a price or a total. To name who is bringing the item back, `PATCH /api/v1/returns/{returnId}` with `returningCustomerId` while the return is still editable and has no reserved exposure.
 3. Add, update, or remove items while `status` is `IN_PROGRESS` or `READY_FOR_TENDER`. The first item moves the return to `READY_FOR_TENDER`. Removing the last item moves it back to `IN_PROGRESS` and deletes the tender.
 4. `PUT /api/v1/returns/{returnId}/tender` with `tenderType` `CASH`, `ORIGINAL_CARD`, or `STORE_CREDIT`. Do not send `amount`.
 5. `POST /api/v1/returns/{returnId}/complete` with an empty body.

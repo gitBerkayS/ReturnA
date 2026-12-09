@@ -491,6 +491,9 @@ final class PosEventCatalog {
         }
         names.putIfAbsent("control_id", "controlId");
         names.putIfAbsent("control_label", "label");
+        // ui_control_activated stores this column outside the field list. Without the name,
+        // GET /api/v1/pos-events fails once that event has been stored.
+        names.putIfAbsent("input_method", "inputMethod");
         return Map.copyOf(names);
     }
 }

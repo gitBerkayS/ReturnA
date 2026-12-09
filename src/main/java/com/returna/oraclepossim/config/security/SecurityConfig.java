@@ -3,14 +3,21 @@ package com.returna.oraclepossim.config.security;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.context.TransientSecurityContext;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
@@ -66,6 +73,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/pos-events", "/api/v1/pos-events/*").hasRole("MANAGER")
                         .anyRequest().authenticated())
                 .httpBasic(Customizer.withDefaults())
+                .addFilterAfter(new BasicRequestAuthenticationFilter(), BasicAuthenticationFilter.class)
                 .addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class)
                 .build();
     }
@@ -120,6 +128,36 @@ public class SecurityConfig {
             origins.add(origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin);
         }
         return List.copyOf(origins);
+    }
+
+    /**
+     * HTTP Basic already stores its context in a request attribute only. SessionManagementFilter
+     * can still copy the holder into the HTTP session when that session had no context yet. Wrap
+     * the holder in Spring's {@link TransientSecurityContext} so
+     * {@code HttpSessionSecurityContextRepository} skips the write and a manager Basic decision
+     * cannot replace the cashier on the session.
+     */
+    private static final class BasicRequestAuthenticationFilter extends OncePerRequestFilter {
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                throws ServletException, IOException {
+            if (basicAuthorization(request)) {
+                SecurityContext context = SecurityContextHolder.getContext();
+                Authentication authentication = context.getAuthentication();
+                if (authentication != null && authentication.isAuthenticated()
+                        && !(authentication instanceof AnonymousAuthenticationToken)
+                        && !(context instanceof TransientSecurityContext)) {
+                    SecurityContextHolder.setContext(new TransientSecurityContext(authentication));
+                }
+            }
+            chain.doFilter(request, response);
+        }
+
+        private static boolean basicAuthorization(HttpServletRequest request) {
+            String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+            return header != null && header.regionMatches(true, 0, "Basic ", 0, 6);
+        }
     }
 
     /**

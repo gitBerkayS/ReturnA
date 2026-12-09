@@ -14,13 +14,14 @@
   const FEATURES = {
     tillOperations: 'Register Options and Manage Tills (post void, no sale, paid out, deposit, reconcile)',
     trainingMode: 'Training mode',
-    blindReturn: 'Blind returns',
     priceOverride: 'Price Override and Change Price on return lines',
     returnDiscount: 'Discounts on return lines',
     cardSerialLookup: 'Receipt lookup by card or serial number',
     createCustomer: 'Creating a customer',
     cancelAfterDrawer: 'Cancelling a return after the drawer opens',
     multiReceipt: 'Returning from more than one receipt in a transaction',
+    // Connected mode stays off until the blind-return backend WIP is committed with this client.
+    blindReturn: 'Blind returns (no-receipt SKU returns)',
   };
 
   function readMode() {

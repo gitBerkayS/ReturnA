@@ -31,7 +31,7 @@ An unsafe call that fails the CSRF check after the employee is authenticated ret
 
 ## HTTP Basic
 
-`Authorization: Basic` is accepted for the same employee records. `GET /api/v1/auth/me` with valid Basic credentials returns the employee and does not require CSRF. Unsafe methods still require the CSRF cookie and header. Basic credentials without that header do not establish the user before the CSRF check, so the response is an empty `401`.
+`Authorization: Basic` is accepted for the same employee records. It authenticates that request only. After Basic succeeds, the security context is wrapped in Spring Security's `TransientSecurityContext`, so `HttpSessionSecurityContextRepository` does not write that employee into the HTTP session. A cashier session therefore stays the cashier when a manager sends Basic credentials on one decision. Invalid Basic credentials return `401` for that request and leave the session unchanged. `GET /api/v1/auth/me` with valid Basic credentials returns the employee named in that header and does not require CSRF. The same call with only the session cookie returns the session employee. Unsafe methods still require the CSRF cookie and header. Basic credentials without that header do not establish the user before the CSRF check, so the response is an empty `401`.
 
 A `401` from the authentication entry point includes `WWW-Authenticate: Basic realm="Realm"`.
 

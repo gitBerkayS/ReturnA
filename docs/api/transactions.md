@@ -18,6 +18,7 @@ Each sale line's `lineId` is the `originalSaleLineId` to send when [adding a ret
 | `registerId` | string | Register that recorded the sale. |
 | `businessDate` | string | Business date, `yyyy-MM-dd`. |
 | `items` | array | Purchased lines. |
+| `customerId` | number or null | Original purchaser on the sale when one was recorded. Remaining refundable quantity for these lines is read from that customer's [purchases](customers.md#get-apiv1customerscustomeridpurchases), not from a different returning customer. |
 
 | Line field | Type | Description |
 | --- | --- | --- |
@@ -27,7 +28,7 @@ Each sale line's `lineId` is the `originalSaleLineId` to send when [adding a ret
 | `quantity` | number | Purchased quantity, scale 4. |
 | `actualUnitPrice` | number | Unit price paid on this line, scale 4. Not the product's current price. |
 
-The sale payload does not include the customer, the employee, the sale tender, or the current product price. Those values are stored and are sent to the Returna agent when a return is authorized. See [Architecture](../architecture.md).
+The sale payload does not include refundable quantities, the employee, the sale tender, or the current product price. Use `customerId` with purchases for remaining qty. Employee and tender stay on the sale record and are sent to the Returna agent when a return is authorized. See [Architecture](../architecture.md).
 
 Seeded receipt `100001` on an empty database:
 
@@ -40,6 +41,7 @@ Seeded receipt `100001` on an empty database:
   "storeId": "001",
   "registerId": "02",
   "businessDate": "2026-10-27",
+  "customerId": 1,
   "items": [
     {
       "lineId": 1,

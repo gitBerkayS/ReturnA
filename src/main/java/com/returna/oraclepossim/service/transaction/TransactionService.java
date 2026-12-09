@@ -54,6 +54,7 @@ public class TransactionService {
         List<TransactionLineResponse> items = transaction.getLines().stream()
                 .map(this::toLine)
                 .toList();
+        Long customerId = transaction.getCustomer() == null ? null : transaction.getCustomer().getId();
         return new TransactionResponse(
                 transaction.getId(),
                 transaction.getReceiptNumber(),
@@ -62,7 +63,8 @@ public class TransactionService {
                 transaction.getStoreId(),
                 transaction.getRegisterId(),
                 transaction.getBusinessDate(),
-                items
+                items,
+                customerId
         );
     }
 

@@ -14,6 +14,18 @@ public record TransactionResponse(
         String storeId,
         String registerId,
         LocalDate businessDate,
-        List<TransactionLineResponse> items
+        List<TransactionLineResponse> items,
+        Long customerId
 ) {
+    public TransactionResponse(
+            Long transactionId,
+            String receiptNumber,
+            TransactionType type,
+            TransactionStatus status,
+            String storeId,
+            String registerId,
+            LocalDate businessDate,
+            List<TransactionLineResponse> items) {
+        this(transactionId, receiptNumber, type, status, storeId, registerId, businessDate, items, null);
+    }
 }

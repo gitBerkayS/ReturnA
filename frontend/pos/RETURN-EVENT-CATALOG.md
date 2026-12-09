@@ -185,7 +185,7 @@ In connected mode the register calls PosSim (`possim-api.js`). Open it through `
 | Void, change quantity | `DELETE` or `PATCH /returns/{id}/items/{itemId}` |
 | Tender | `PUT /returns/{id}/tender` with `CASH`, `ORIGINAL_CARD` or `STORE_CREDIT`, then `POST /returns/{id}/complete` |
 | Held for a manager | `POST /returns/{id}/manager-decisions` with `APPROVE` or `DENY`, using the manager's own credentials |
-| Cancel | Removes the return's items, because PosSim's cancel route is a 501 stub |
+| Clear register | Clears the local transaction only. Open PosSim returns are left unchanged (`return_session_ended` status `interrupted`); PosSim cancel stays `501` |
 
 The refund is PosSim's `refundTotal`: return lines carry no tax in connected mode. There is no 30-day window check, because PosSim has none. A return and a new sale cannot be tendered together.
 

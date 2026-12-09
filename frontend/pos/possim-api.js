@@ -121,10 +121,19 @@
 
     // Return lifecycle (docs/api/returns.md). The client never sends a price or a total.
     createReturn: saleId => request('POST', '/returns', { body: { originalTransactionId: saleId } }),
-    getReturn: returnId => request('GET', '/returns/' + id(returnId)),
-    addItem: (returnId, item) => request('POST', '/returns/' + id(returnId) + '/items', {
-      body: { originalSaleLineId: item.originalSaleLineId, quantity: item.quantity, reasonCode: item.reasonCode, condition: item.condition },
+    createBlindReturn: (customerId, storeId, registerId) => request('POST', '/returns', {
+      body: { returnBasis: 'BLIND', customerId, storeId, registerId },
     }),
+    associateCustomer: (returnId, customerId) => request('PATCH', '/returns/' + id(returnId), {
+      body: { returningCustomerId: customerId == null ? null : customerId },
+    }),
+    getReturn: returnId => request('GET', '/returns/' + id(returnId)),
+    addItem: (returnId, item) => {
+      const body = { quantity: item.quantity, reasonCode: item.reasonCode, condition: item.condition };
+      if (item.sku) body.sku = item.sku;
+      else body.originalSaleLineId = item.originalSaleLineId;
+      return request('POST', '/returns/' + id(returnId) + '/items', { body });
+    },
     updateItem: (returnId, itemId, change) => request('PATCH', '/returns/' + id(returnId) + '/items/' + id(itemId), { body: change }),
     deleteItem: (returnId, itemId) => request('DELETE', '/returns/' + id(returnId) + '/items/' + id(itemId)),
     selectTender: (returnId, tenderType) => request('PUT', '/returns/' + id(returnId) + '/tender', { body: { tenderType } }),

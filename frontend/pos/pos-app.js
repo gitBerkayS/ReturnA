@@ -32,10 +32,14 @@ function addLog(tag,msg){const d=new Date();S.log.unshift({t:d.toLocaleTimeStrin
 function recordEvent(type,details,txn){if(!window.PosEvents)return;details=details||{};if(S.training)details.trainingMode=true;window.PosEvents.record(type,details,{screen:S.screen,transactionId:txn===undefined?S.txn:txn});}
 // Connected mode: forward catalog events to PosSim's activity log in the background (possim-events.js).
 const PSE=window.PossimEvents&&PSA?window.PossimEvents:null;
+// This register's workstation. Blind returns and POS events both use it. PosSim prices the lines.
+const WORKSTATION={organizationId:'1',storeId:'104',registerId:'1',tillId:'1'};
+// PosSim has no product-list API. These match DemoTransactionLoader seed SKUs for blind-return chips only.
+const CATALOGUE_SKUS=[['BOTTLE-003','Water Bottle'],['NIKE-002','Running Shoes'],['SONY-001','Sony Headphones'],['JACKET-004','Winter Jacket']];
 if(PSE)PSE.configure({
   enabled:()=>CONN(),
   operatorId:()=>S.signedInEmployee&&S.signedInEmployee.possim?S.signedInEmployee.id:null,
-  register:()=>({organizationId:'1',storeId:'104',workstationId:'1',tillId:'1'}),
+  register:()=>({organizationId:WORKSTATION.organizationId,storeId:WORKSTATION.storeId,workstationId:WORKSTATION.registerId,tillId:WORKSTATION.tillId}),
   returnId:()=>S.px&&S.px.returnId?S.px.returnId:null,
   send:events=>PSA.postEvents(events),
   log:msg=>addLog('EVENTS',msg)
@@ -66,11 +70,12 @@ const daysSince=d=>Math.max(0,Math.floor((Date.now()-Date.parse(d+'T12:00:00Z'))
 function toPosSale(t,custId){
   return {no:String(t.receiptNumber),id:t.transactionId,store:String(t.storeId),reg:String(t.registerId),barcode:String(t.receiptNumber),businessDate:t.businessDate,daysAgo:daysSince(t.businessDate),tender:null,cust:custId||null,lines:[]};
 }
-// Purchases come one line per row; group them into receipts. Returned = bought minus still refundable.
+// Purchases come one line per row; group them into receipts. Remaining qty is PosSim's refundableQuantity.
 function salesFromPurchases(rows,custId){
   const by=new Map();
   rows.forEach(p=>{let s=by.get(p.transactionId);if(!s){s=toPosSale(p,custId);by.set(p.transactionId,s);}
-    s.lines.push({no:p.sku,lineId:p.lineId,name:p.description,qty:Number(p.quantity),paid:Number(p.actualUnitPrice),returned:Math.max(0,Number(p.quantity)-Number(p.refundableQuantity))});});
+    const qty=Number(p.quantity),refundable=Number(p.refundableQuantity);
+    s.lines.push({no:p.sku,lineId:p.lineId,name:p.description,qty,paid:Number(p.actualUnitPrice),refundable,returned:Math.max(0,qty-refundable)});});
   return [...by.values()];
 }
 // The receipt objects the register can see: the demo fixtures, or what PosSim returned.
@@ -105,8 +110,7 @@ const gate=(f,key)=>!key||allows(f)?key:Object.assign({},key,{cls:'disabled',act
 /* ---------- actions ---------- */
 // Change screens and repaint all UI regions after each state transition.
 function go(s){
-  // After a manager decision moved the PosSim session, the register signs on again before the next sale.
-  if(S.reauth&&s==='sale'){S.reauth=false;S.signedInEmployee=null;S.commissionedAssociate=null;s='signOnId';toast('Sign on again: the PosSim session was signed out after the manager decision.');}
+  if(S.reauth&&s==='sale'){S.reauth=false;S.signedInEmployee=null;S.commissionedAssociate=null;s='signOnId';toast('Sign on again: the PosSim session is no longer the cashier.');}
   const before=S.screen;S.screen=s;S.err='';if(before!==s)recordEvent('screen_transition',{from:before,to:s});render();}
 function signedInName(){return S.signedInEmployee?S.signedInEmployee.name:'Not signed in';}
 function signOnId(){const el=document.getElementById('signOnId'),id=el?el.value.trim():'';
@@ -132,18 +136,21 @@ function signOnCancel(){recordEvent('sign_on_cancelled',{stage:S.screen});if(S.s
 function selectAssociate(index){if(index<0||index>=EMPLOYEES.length)return;S.associateSel=index;recordEvent('selection_changed',{field:'commissionedAssociate',before:null,after:EMPLOYEES[index].id,valueRedacted:false,editNumberForField:1});render();}
 function confirmAssociate(){const associate=EMPLOYEES[S.associateSel];if(!associate)return;S.commissionedAssociate=associate;recordEvent('commissioned_associate_selected',{associateId:associate.id,associateName:associate.name});go('sale');}
 function selectAssociateById(){const el=document.getElementById('associateId'),id=el?el.value.trim():'';const index=EMPLOYEES.findIndex(x=>x.id===id);if(index<0){S.err='Associate ID not found.';return render();}S.associateSel=index;return confirmAssociate();}
-// Abandon the active transaction and clear transaction-specific state.
-// PosSim's cancel route is not implemented (501). Removing every item sends an unsettled return back
-// to IN_PROGRESS with no tender, so nothing stays claimed. Held, settled or denied returns are left as they are.
-function releasePossimReturn(){
-  const px=S.px,ids=S.cart.filter(l=>l.px).map(l=>l.px);S.px=null;
-  if(!px||!CONN()||!['IN_PROGRESS','READY_FOR_TENDER'].includes(px.status)||!ids.length)return;
-  ids.reduce((p,id)=>p.then(()=>PSA.deleteItem(px.returnId,id)),Promise.resolve())
-    .then(()=>addLog('API','PosSim return '+px.returnId+' emptied after the transaction was cancelled.'))
-    .catch(e=>addLog('API','PosSim return '+px.returnId+' could not be emptied: '+e.message))
-    .then(()=>render());
+// Drop the local handle to a PosSim return. Does not call cancel (501) and does not change PosSim status.
+function abandonPossimReturnLocally(){
+  const px=S.px;S.px=null;
+  return px;
 }
-function cancelTxn(){releasePossimReturn();S.rcptMethod=null;S.custChange=null;recordEvent('transaction_cancelled',{cartLineCount:S.cart.length,returnLineCount:S.cart.filter(l=>l.type==='return').length});if(window.PosEvents)window.PosEvents.finishReturnSession('cancelled','cashier_cancelled_transaction');addLog('POS','Transaction '+S.txn+' cancelled. Cart cleared.');S.cart=[];S.cust=null;S.custSales=null;S.tender=null;S.cardErr=false;S.pend=null;S.sale=null;S.picks=[];S.retKind='blind';S.ovr={};S.rcpt='';go('sale');}
+function cancelTxn(){
+  const openReturn=abandonPossimReturnLocally();
+  const leftOpen=CONN()&&openReturn;
+  S.rcptMethod=null;S.custChange=null;
+  recordEvent('transaction_cancelled',{cartLineCount:S.cart.length,returnLineCount:S.cart.filter(l=>l.type==='return').length,possimReturnLeftOpen:!!leftOpen,possimReturnId:leftOpen?openReturn.returnId:null,possimReturnStatus:leftOpen?openReturn.status:null});
+  if(window.PosEvents)window.PosEvents.finishReturnSession(leftOpen?'interrupted':'cancelled',leftOpen?'register_cleared_open_return_kept':'cashier_cancelled_transaction');
+  if(leftOpen)addLog('API','Register transaction '+S.txn+' cleared. PosSim return '+openReturn.returnId+' remains '+openReturn.status+' and was not cancelled.');
+  else addLog('POS','Transaction '+S.txn+' cancelled. Cart cleared.');
+  S.cart=[];S.cust=null;S.custSales=null;S.tender=null;S.cardErr=false;S.pend=null;S.sale=null;S.picks=[];S.retKind='blind';S.ovr={};S.rcpt='';go('sale');
+}
 // Enter return mode and begin by looking up the customer.
 function startReturn(){if(window.PosEvents)window.PosEvents.beginReturnSession(S.txn,'not-yet-selected');addLog('UI','Return Item pressed. Register mode set to RETURN.');addLog('POS','Return mode asks for a customer so purchase history can be checked.');S.from='sale';go('custSearch');}
 // Leave return mode while preserving any return lines already in the cart.
@@ -187,14 +194,50 @@ async function assignPossim(c){
   attach(c);
 }
 function assign(c){if(!c)return toast('Select a customer first.');if(CONN())return assignPossim(c);attach(c);}
-function attach(c){
+function returnEditable(){return S.px&&['IN_PROGRESS','READY_FOR_TENDER'].includes(S.px.status);}
+function finishAttach(c){
   if(S.custChange){const back=S.custChange.back,prev=S.custChange.prev;S.custChange=null;S.cust=c;recordEvent('customer_attached',{customerId:c.id,replacedCustomerId:prev,changedDuringTransaction:true});addLog('POS','Customer changed to '+c.id+(prev?' (was '+prev+')':'')+'.');return go(back);}
   S.cust=c;recordEvent('customer_attached',{customerId:c.id});addLog('POS','Customer '+c.id+' attached to transaction '+S.txn+'.');go('retQuestion');}
+// Attach the customer on the register. An open receipt return also records that person in PosSim.
+async function attach(c){
+  if(CONN()&&S.px&&S.px.basis==='BLIND'&&S.px.returningCustomerId!=null&&S.px.returningCustomerId!==c.possimId){
+    addLog('RULE','PosSim keeps the customer from when this blind return was opened.');
+    return showMsg('This blind return is already opened for another customer in PosSim. Finish or cancel it before attaching a different customer.');
+  }
+  if(CONN()&&S.px&&S.px.basis!=='BLIND'&&returnEditable()&&c.possimId!=null&&S.px.returningCustomerId!==c.possimId){
+    try{
+      const ret=await withBusy('PosSim','Attaching the customer in PosSim&hellip;',()=>PSA.associateCustomer(S.px.returnId,c.possimId));
+      S.px.returningCustomerId=ret.returningCustomerId==null?null:ret.returningCustomerId;
+      S.px.status=ret.status;
+      addLog('API','PosSim return '+S.px.returnId+' now names returning customer '+c.id+'.');
+    }catch(e){addLog('API','PosSim did not attach customer '+c.id+': '+e.message);return showMsg('PosSim did not attach that customer: '+e.message);}
+  }
+  finishAttach(c);
+}
+// Name the attached customer on a receipt return. Blind returns already stored the customer at open.
+async function ensureReturningCustomer(){
+  if(!CONN()||!S.px||S.px.basis==='BLIND'||!returnEditable())return;
+  const id=S.cust&&S.cust.possimId!=null?S.cust.possimId:null;
+  if((S.px.returningCustomerId==null?null:S.px.returningCustomerId)===id)return;
+  const ret=await PSA.associateCustomer(S.px.returnId,id);
+  S.px.returningCustomerId=ret.returningCustomerId==null?null:ret.returningCustomerId;
+  S.px.status=ret.status;
+  addLog('API',id==null?'PosSim return '+S.px.returnId+' has no returning customer.':'PosSim return '+S.px.returnId+' names returning customer '+S.cust.id+'.');
+}
+function rememberReturn(ret,extra){
+  S.px=Object.assign({returnId:ret.returnId,status:ret.status,basis:ret.returnBasis||'RECEIPT',returningCustomerId:ret.returningCustomerId==null?null:ret.returningCustomerId},extra||{});
+}
 // Customer Options (F11): change or remove the customer on the current transaction.
 function customerOptions(){
   const back=S.screen;
-  show('customerOptions',{m:back==='sale'?'sale':'return',label:back==='sale'?'Sale':'Return',head:'Customer Options',sub:S.cust?'Customer: '+S.cust.first+' '+S.cust.last+' ('+S.cust.id+')':'No customer is attached.',items:S.cust?['Change Customer','Remove Customer']:['Attach Customer'],back:()=>go(back),ok:i=>{
-    if(i===1){const prev=S.cust.id;S.cust=null;recordEvent('customer_removed',{customerId:prev});addLog('POS','Customer '+prev+' removed from transaction '+S.txn+'.');return go(back);}
+  show('customerOptions',{m:back==='sale'?'sale':'return',label:back==='sale'?'Sale':'Return',head:'Customer Options',sub:S.cust?'Customer: '+S.cust.first+' '+S.cust.last+' ('+S.cust.id+')':'No customer is attached.',items:S.cust?['Change Customer','Remove Customer']:['Attach Customer'],back:()=>go(back),ok:async i=>{
+    if(i===1){
+      if(CONN()&&S.px&&S.px.basis==='BLIND')return showMsg('The customer on a blind return is fixed in PosSim.');
+      if(CONN()&&S.px&&S.px.basis!=='BLIND'&&returnEditable()&&S.px.returningCustomerId!=null){
+        try{const ret=await withBusy('PosSim','Removing the customer in PosSim&hellip;',()=>PSA.associateCustomer(S.px.returnId,null));S.px.returningCustomerId=ret.returningCustomerId==null?null:ret.returningCustomerId;S.px.status=ret.status;}
+        catch(e){return showMsg('PosSim did not remove the customer: '+e.message);}
+      }
+      const prev=S.cust.id;S.cust=null;recordEvent('customer_removed',{customerId:prev});addLog('POS','Customer '+prev+' removed from transaction '+S.txn+'.');return go(back);}
     S.custChange={back,prev:S.cust?S.cust.id:null};S.form={};go('custSearch');}});
 }
 // Create a sample customer from the current search fields.
@@ -205,9 +248,11 @@ function newCust(){
 // Resolve a scanned item, add a sale line, or continue the return checks.
 function submitScan(){
   const el=document.getElementById('scanIn');if(!el)return;
-  // Outside the sale screen a scanned item starts a blind return, which connected mode does not allow.
   if(S.screen!=='sale'&&!allows('blindReturn')){S.err='Blind returns are not available when connected to PosSim. Press Find Receipt (F8) to return against the original sale.';return render();}
-  const v=el.value.trim(),it=PosApi.getItem(v);
+  const v=el.value.trim();
+  // Connected blind returns are priced by PosSim from the catalogue SKU. The local sample price is not used.
+  if(S.screen!=='sale'&&CONN())return startConnectedBlind(v);
+  const it=PosApi.getItem(v);
   recordEvent('product_scan_submitted',{queryLength:v.length,screen:S.screen});
   if(!v){S.err='Enter or scan an item number first.';return render();}
   if(!it){recordEvent('product_lookup_completed',{result:'no_match',queryLength:v.length});S.err='Item "'+v+'" was not found. Try 1003, 1004 or 1005.';addLog('DB','Item lookup '+v+': no match.');return render();}
@@ -222,6 +267,16 @@ function submitScan(){
   addLog('RULE','Item '+it.no+' not in purchase history of '+(S.cust?S.cust.id:'customer')+'. Policy allows the return after confirmation.');
   go('notInHistory');
 }
+// Start a blind return from a catalogue SKU. PosSim rejects an unknown SKU and sets the price.
+function startConnectedBlind(sku){
+  recordEvent('product_scan_submitted',{queryLength:sku.length,screen:S.screen});
+  if(!sku){S.err='Enter or scan a product SKU first.';return render();}
+  if(!S.cust||S.cust.possimId==null){S.err='Attach a PosSim customer before a blind return.';return render();}
+  if(S.px&&S.px.basis==='RECEIPT'){S.err='This transaction already has a receipt return in PosSim. Finish or cancel it before a blind return.';return render();}
+  S.pend={no:sku,name:sku,price:null,possim:true};S.retKind='blind';S.override=null;S.overrideApprover=null;S.reasonIdx=0;
+  addLog('POS','Blind return SKU '+sku+'. PosSim will price it from the catalogue.');
+  go('reason');
+}
 // Tell a scanner from typing: a scanner sends the whole code in a fast burst. The sample chips act as a scanner.
 function entryMethod(v){
   if(S.scanSource==='scanner')return 'scan';
@@ -232,7 +287,8 @@ function entryMethod(v){
 // Normalize receipt identifiers and calculate available quantities and receipt totals.
 const normRc=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').replace(/^R/,'');
 const cartQty=(no,i)=>S.cart.filter(l=>l.type==='return'&&l.ref===no&&l.lineIdx===i).reduce((a,l)=>a+l.qty,0);
-const eligible=(sale,i)=>Math.max(0,sale.lines[i].qty-sale.lines[i].returned-cartQty(sale.no,i));
+// Remaining units come from PosSim refundableQuantity when known. Without that data, nothing is offered.
+const eligible=(sale,i)=>{const l=sale.lines[i];if(l.refundable==null&&l.returned==null)return 0;const left=l.refundable!=null?Number(l.refundable):Math.max(0,l.qty-l.returned);return Math.max(0,left-cartQty(sale.no,i));};
 // Calculate an original receipt total and format its simulated purchase date.
 const saleTotal=s=>r2(s.lines.reduce((a,l)=>a+l.paid*l.qty,0));
 const saleDate=s=>{if(s.businessDate){const [y,m,d]=s.businessDate.split('-');return m+'/'+d+'/'+y;}return new Date(Date.now()-s.daysAgo*864e5).toLocaleDateString('en-US',{month:'2-digit',day:'2-digit',year:'numeric'});};
@@ -260,6 +316,7 @@ function setCountry(){
 }
 // Preselect the original tender when all return lines share the same one.
 function defaultTender(){
+  if(CONN()&&S.px&&S.px.basis==='BLIND')return Math.max(0,TENDERS.indexOf('Store Credit'));
   const t=[...new Set(S.cart.filter(l=>l.type==='return'&&l.tender).map(l=>l.tender))];
   const i=t.length===1?TENDERS.indexOf(t[0]==='Card'?'Original Card':t[0]):-1;
   return i>-1?i:0;
@@ -279,8 +336,8 @@ function lookupSale(){
   if(CONN())return lookupSalePossim(r,lookupMethod);
   afterLookup(PosApi.searchSales(r),lookupMethod);
 }
-// PosSim finds sales by receipt number. The barcode is the receipt number; ticket details narrow it
-// to one store, register and date. Returned quantities come from the customer's purchases when known.
+// PosSim finds sales by receipt number. Remaining qty is the original purchaser's refundableQuantity,
+// not the returning customer's purchases (they can differ).
 async function lookupSalePossim(r,lookupMethod){
   const ticket=[r.ticket,r.date,r.store,r.reg],gen=S;
   if(!r.barcode&&ticket.some(Boolean)&&!ticket.every(Boolean))return afterLookup({error:'partial-ticket'},lookupMethod);
@@ -292,11 +349,36 @@ async function lookupSalePossim(r,lookupMethod){
   if(stale(gen))return;
   const digits=v=>String(v||'').replace(/\D/g,'').replace(/^0+/,'');
   if(!r.barcode)rows=rows.filter(t=>digits(t.storeId)===digits(r.store)&&digits(t.registerId)===digits(r.reg)&&saleDate({businessDate:t.businessDate})===mdY(r.date));
-  const sales=rows.map(t=>{
-    const known=(S.custSales||[]).find(s=>s.id===t.transactionId);
-    const sale=toPosSale(t,known?known.cust:null);
-    sale.lines=(t.items||[]).map(l=>{const k=known&&known.lines.find(x=>x.lineId===l.lineId);return {no:l.sku,lineId:l.lineId,name:l.description,qty:Number(l.quantity),paid:Number(l.actualUnitPrice),returned:k?k.returned:0};});
-    return sale;});
+  const purchaserCache=new Map();
+  const sales=[];
+  for(const t of rows){
+    let known=null;
+    const purchaserId=t.customerId==null?null:t.customerId;
+    if(purchaserId!=null){
+      if(S.cust&&S.cust.possimId===purchaserId)known=(S.custSales||[]).find(s=>s.id===t.transactionId)||null;
+      if(!known){
+        let purchaserSales=purchaserCache.get(purchaserId);
+        if(!purchaserSales){
+          try{
+            const purchases=await PSA.customerPurchases(purchaserId);
+            if(stale(gen))return;
+            purchaserSales=salesFromPurchases(purchases,String(purchaserId));
+            purchaserCache.set(purchaserId,purchaserSales);
+            if(S.cust&&S.cust.possimId===purchaserId)S.custSales=purchaserSales;
+          }catch(err){addLog('API','Original purchaser purchase history failed: '+err.message);purchaserSales=[];purchaserCache.set(purchaserId,purchaserSales);}
+        }
+        known=purchaserSales.find(s=>s.id===t.transactionId)||null;
+      }
+    }
+    const sale=toPosSale(t,purchaserId!=null?String(purchaserId):(S.cust?S.cust.id:null));
+    sale.purchaserId=purchaserId;
+    sale.lines=(t.items||[]).map(l=>{
+      const k=known&&known.lines.find(x=>x.lineId===l.lineId);
+      return {no:l.sku,lineId:l.lineId,name:l.description,qty:Number(l.quantity),paid:Number(l.actualUnitPrice),
+        refundable:k?k.refundable:null,returned:k?k.returned:null};
+    });
+    sales.push(sale);
+  }
   afterLookup({method:(r.barcode?'receipt number ':'ticket ')+receipt+' in PosSim',sales},lookupMethod);
 }
 // Apply the lookup result: errors, no match, mismatches, fully returned receipts and the return window.
@@ -310,6 +392,7 @@ function afterLookup(result,lookupMethod){
   recordEvent('sale_lookup_completed',{lookupMethod,result:'match',receiptId:sale.no,receiptAgeDays:sale.daysAgo,eligibleLineCount:sale.lines.filter((l,i)=>eligible(sale,i)>0).length});
   addLog('DB','Original sale lookup by '+how+': found receipt '+sale.no+', '+sale.lines.length+' line(s)'+(sale.tender?', paid by '+sale.tender:'')+', '+sale.daysAgo+' day(s) old.');
   if(S.cust&&sale.cust&&sale.cust!==S.cust.id){recordEvent('receipt_customer_mismatch',{receiptId:sale.no,attachedCustomerId:S.cust.id});addLog('RULE','Receipt '+sale.no+' belongs to customer '+sale.cust+', not '+S.cust.id+'. Noted for review.');}
+  if(CONN()&&sale.lines.some(l=>l.refundable==null)){recordEvent('receipt_return_blocked',{receiptId:sale.no,reason:'refundable_quantity_unknown'});addLog('RULE','Receipt '+sale.no+' has no PosSim refundable quantities from the original purchaser\'s purchases.');return showMsg('PosSim could not load remaining quantities for receipt '+sale.no+' from the original purchaser\'s purchase history. The returning customer does not need to be the purchaser; look up the receipt again or check that the sale has a purchaser on file.');}
   // PosSim keeps one return per original sale, so connected mode takes one receipt per transaction.
   const otherRef=S.cart.find(l=>l.type==='return'&&l.ref&&l.ref!==sale.no);
   if(otherRef&&!allows('multiReceipt')){addLog('RULE','Receipt '+sale.no+' not added: transaction already has items from receipt '+otherRef.ref+'.');return showMsg('This transaction already has items from receipt '+otherRef.ref+'. Only one receipt can be returned per transaction when connected to PosSim. Finish this return first.','retScan');}
@@ -369,12 +452,18 @@ function confirmQty(){
 // Connected: open the PosSim return for this sale once, then add or grow one PosSim item per line.
 // The cart takes PosSim's unit price and item id. A line PosSim refuses is not added.
 async function addReceiptLinesPossim(){
+  if(S.returnWrite)return;
+  S.returnWrite=true;
   const sale=S.sale,gen=S,picks=S.picks.slice(),reason=S.reason,comment=S.comment,condition=S.condition;
   const done=()=>{S.reason='';S.comment='';S.condition=null;S.picks=[];S.sale=null;S.pickSel=[];S.multi=[];};
   let failure=null;
+  try{
   await withBusy('PosSim','Adding the return to PosSim&hellip;',async()=>{
     try{
-      if(!S.px||S.px.saleId!==sale.id){const ret=await PSA.createReturn(sale.id);if(stale(gen))return;S.px={returnId:ret.returnId,saleId:sale.id,status:ret.status,sale};recordEvent('possim_return_opened',{returnId:ret.returnId,receiptId:sale.no});addLog('API','PosSim return '+ret.returnId+' opened for receipt '+sale.no+'.');}
+      if(S.px&&S.px.basis==='BLIND')throw new Error('This transaction already has a blind return in PosSim. Finish or cancel it before returning a receipt.');
+      if(S.px&&S.px.basis==='RECEIPT'&&S.px.saleId!==sale.id)throw new Error('This transaction already has a return for another receipt. Finish it first.');
+      if(!S.px||S.px.saleId!==sale.id){const ret=await PSA.createReturn(sale.id);if(stale(gen))return;rememberReturn(ret,{saleId:sale.id,sale});recordEvent('possim_return_opened',{returnId:ret.returnId,receiptId:sale.no});addLog('API','PosSim return '+ret.returnId+' opened for receipt '+sale.no+'.');}
+      await ensureReturningCustomer();if(stale(gen))return;
       for(let i=0;i<picks.length;i++){
         const q=picks[i];if(!(q>0))continue;
         const l=sale.lines[i],have=S.cart.find(x=>x.type==='return'&&x.px&&x.ref===sale.no&&x.lineIdx===i);
@@ -387,6 +476,7 @@ async function addReceiptLinesPossim(){
       }
     }catch(e){failure=e;}
   });
+  }finally{S.returnWrite=false;}
   if(stale(gen))return;
   done();
   if(failure){addLog('API','PosSim refused a return line: '+failure.message);return showMsg('PosSim did not accept the return line: '+failure.message,'retScan');}
@@ -409,7 +499,43 @@ function setReason(){S.reason=REASONS[S.reasonIdx][0];reasonItems().forEach(no=>
 // Save the condition of the returned item (new, opened, used, defective) before the comment.
 function setCondition(){const c=ITEM_CONDITIONS[S.condIdx];S.condition=c[0];reasonItems().forEach(no=>recordEvent('item_condition_recorded',{itemId:no,condition:c[0],returnPath:S.retKind,receiptId:S.retKind==='receipt'&&S.sale?S.sale.no:null,source:'cashier_selection'}));addLog('POS','Item condition set: '+c[1]+'.');go('comment');}
 // Save the employee's comment and route receipt returns or blind returns onward.
-function setComment(){const el=document.getElementById('commentBox');S.comment=el?el.value.trim():'';reasonItems().forEach(no=>recordEvent('return_comment_saved',{itemId:no,provided:S.comment.length>0,characterCount:S.comment.length,commentTextCaptured:false}));addLog('POS',S.comment?'Comment saved ('+S.comment.length+' characters).':'No comment entered.');if(S.retKind==='receipt'){return addReceiptLines();}recordEvent('price_lookup_completed',{itemId:S.pend.no,result:'sample_lowest_price',unitPrice:S.pend.price});addLog('DB','Lowest recorded price for '+S.pend.no+' is '+plain(S.pend.price)+'.');go('price');}
+function setComment(){const el=document.getElementById('commentBox');S.comment=el?el.value.trim():'';reasonItems().forEach(no=>recordEvent('return_comment_saved',{itemId:no,provided:S.comment.length>0,characterCount:S.comment.length,commentTextCaptured:false}));addLog('POS',S.comment?'Comment saved ('+S.comment.length+' characters).':'No comment entered.');if(S.retKind==='receipt'){return addReceiptLines();}if(CONN())return addBlindLinePossim();recordEvent('price_lookup_completed',{itemId:S.pend.no,result:'sample_lowest_price',unitPrice:S.pend.price});addLog('DB','Lowest recorded price for '+S.pend.no+' is '+plain(S.pend.price)+'.');go('price');}
+// Add one catalogue line to a blind return. The unit price comes back from PosSim.
+async function addBlindLinePossim(){
+  if(S.returnWrite)return;
+  const sku=S.pend&&S.pend.no,reason=S.reason,comment=S.comment,condition=S.condition,gen=S;
+  if(!sku)return;
+  if(!S.cust||S.cust.possimId==null)return showMsg('Attach a PosSim customer before a blind return.','retScan');
+  S.returnWrite=true;
+  let failure=null,item=null;
+  try{
+    await withBusy('PosSim','Adding the blind return to PosSim&hellip;',async()=>{
+      try{
+        if(S.px&&S.px.basis==='RECEIPT')throw new Error('This transaction already has a receipt return in PosSim.');
+        if(!S.px){const ret=await PSA.createBlindReturn(S.cust.possimId,WORKSTATION.storeId,WORKSTATION.registerId);if(stale(gen))return;rememberReturn(ret);recordEvent('possim_return_opened',{returnId:ret.returnId,returnBasis:'BLIND'});addLog('API','PosSim blind return '+ret.returnId+' opened for customer '+S.cust.id+'.');}
+        const have=S.cart.find(x=>x.kind==='blind'&&x.px&&x.no===sku);
+        if(have){item=await PSA.updateItem(S.px.returnId,have.px,{quantity:have.qty+1});if(stale(gen))return;have.qty=Number(item.quantity);have.price=Number(item.actualUnitPrice);addLog('API','PosSim item '+have.px+' quantity now '+have.qty+'.');return;}
+        item=await PSA.addItem(S.px.returnId,{sku,quantity:1,reasonCode:reason,condition});
+      }catch(e){failure=e;}
+    });
+  }finally{S.returnWrite=false;}
+  if(stale(gen))return;
+  S.reason='';S.comment='';S.condition=null;S.pend=null;S.override=null;S.overrideApprover=null;
+  if(failure){addLog('API','PosSim refused the blind return line: '+failure.message);return showMsg('PosSim did not accept the blind return: '+failure.message,'retScan');}
+  if(!item)return;
+  const price=Number(item.actualUnitPrice),qty=Number(item.quantity);
+  if(!S.cart.some(x=>x.px===item.returnItemId)){
+    S.px.status='READY_FOR_TENDER';
+    S.cart.push({type:'return',no:item.sku||sku,name:item.description||sku,price,qty,reason,comment,condition,kind:'blind',bought:price,px:item.returnItemId});
+    recordEvent('item_keyed',{itemId:item.sku||sku,quantity:qty,unitPrice:price,entryMethod:'keyed',xstoreTable:'TRSL_SALE_LINEITM',poslogEntry:'keyed'});
+    recordEvent('product_lookup_completed',{result:'match',itemId:item.sku||sku,unitPrice:price});
+    recordEvent('return_line_added',{itemId:item.sku||sku,quantity:qty,unitRefundPrice:price,priceSource:'possim_catalogue',reasonCode:reason,returnPath:'blind',condition,possimReturnItemId:item.returnItemId});
+    recordEvent('blind_return',{returnPath:'blind_return',itemId:item.sku||sku,customerId:S.cust.id,quantity:qty,reasonCode:reason,originalAmount:price,finalAmount:price,xstoreColumn:'TRSL_SALE_LINEITM.RETURN_TYPCODE',rtlogItemStatus:'R'});
+  }
+  addLog('API','Blind return line '+((item.sku)||sku)+' x'+qty+' at '+money(-price)+' ('+(item.priceSource||'catalogue')+').');
+  addLog('POS','Running total '+money(calc().total)+'.');
+  go('retScan');
+}
 // Validate and retain the sample per-item price override.
 function applyOverride(){const el=document.getElementById('ovIn');const v=parseFloat(el&&el.value);if(!(v>0)){recordEvent('price_override_rejected',{itemId:S.pend.no,reason:'non_positive_price'});return toast('Enter a price above zero.');}requireMarkdownApproval({action:'return_price_override',itemId:S.pend.no,label:'Return item '+S.pend.no+' '+S.pend.name,boughtAmount:S.pend.price,newAmount:r2(v)},mgr=>commitOverride(r2(v),mgr),()=>go('priceOverride'));}
 function commitOverride(v,mgr){const before=S.override!=null?S.override:S.pend.price;S.override=v;S.overrideApprover=mgr;recordEvent('price_override_applied',{itemId:S.pend.no,beforeUnitPrice:before,afterUnitPrice:S.override,changeAmount:r2(S.override-before),justificationCaptured:false});recordEvent('price_override',{itemId:S.pend.no,lineType:'return',quantity:1,reasonCode:null,originalAmount:before,finalAmount:S.override,changeAmount:r2(S.override-before),beforeUnitPrice:before,afterUnitPrice:S.override,boughtUnitPrice:S.pend.price,approvingUserId:mgr,xstoreTable:'TRSL_RETAIL_PRICE_MOD',rtlog:'TDISC'});addLog('POS','Price override applied: '+plain(S.override)+' per unit.');go('price');}
@@ -436,6 +562,7 @@ function addTenders(){
 // Route supported tender choices to cash or the simulated card error.
 function pickTender(){
   recordEvent('tender_option_selected',{tenderType:tenderCode(TENDERS[S.tIdx])||'unknown'});
+  if(CONN()&&S.px&&S.px.basis==='BLIND'&&tenderCode(TENDERS[S.tIdx])!=='STORE_CREDIT')return toast('A blind return can only be refunded as store credit.');
   // Connected refunds: PosSim takes all three tender types. Cash still confirms the amount on the keypad.
   if(CONN()&&S.cart.some(l=>l.type==='return')&&S.tIdx>0){S.tender={amount:Math.abs(calc().total),change:0};addLog('TENDER',TENDERS[S.tIdx]+' selected for the refund.');return settlePossim();}
   if(S.tIdx===0){S.cashFresh=true;addLog('TENDER','Cash selected.');return go('cash');}
@@ -497,18 +624,22 @@ function sendAtTender(c){
 // PosSim decides on /complete from its own records (sale, customer and employee history). The register
 // sends no scores and does not wait for event batches. HTTP 200 can still be a hold or a denial.
 async function settlePossim(){
+  if(S.returnWrite)return;
+  S.returnWrite=true;
   const px=S.px,gen=S,tenderType=tenderCode(TENDERS[S.tIdx]||'Cash');
-  if(!px){S.tender=null;return showMsg('No PosSim return is open for this transaction. Cancel it and start the return again.','retScan');}
-  recordEvent('assessment_submitted',{backend:'possim',returnId:px.returnId,tenderType,refundAmount:Math.abs(calc().total)});
-  addLog('API','Sending return '+px.returnId+' to PosSim: tender '+tenderType+', then complete.');
-  let ret;
-  try{ret=await withBusy('PosSim','Checking the refund with PosSim&hellip;<br>The refund continues when PosSim answers.',async()=>{
-    // A return left PENDING_AUTHORIZATION by a failed attempt keeps its tender; only complete is retried.
-    if(px.status!=='PENDING_AUTHORIZATION'){const t=await PSA.selectTender(px.returnId,tenderType);px.status=t.status;}
-    return PSA.complete(px.returnId);});}
-  catch(e){if(stale(gen))return;return settleFailed(e);}
-  if(stale(gen))return;
-  applyPossimOutcome(ret);
+  try{
+    if(!px){S.tender=null;return showMsg('No PosSim return is open for this transaction. Cancel it and start the return again.','retScan');}
+    recordEvent('assessment_submitted',{backend:'possim',returnId:px.returnId,tenderType,refundAmount:Math.abs(calc().total)});
+    addLog('API','Sending return '+px.returnId+' to PosSim: tender '+tenderType+', then complete.');
+    let ret;
+    try{ret=await withBusy('PosSim','Checking the refund with PosSim&hellip;<br>The refund continues when PosSim answers.',async()=>{
+      // A return left PENDING_AUTHORIZATION by a failed attempt keeps its tender; only complete is retried.
+      if(px.status!=='PENDING_AUTHORIZATION'){const t=await PSA.selectTender(px.returnId,tenderType);px.status=t.status;}
+      return PSA.complete(px.returnId);});}
+    catch(e){if(stale(gen))return;return settleFailed(e);}
+    if(stale(gen))return;
+    applyPossimOutcome(ret);
+  }finally{S.returnWrite=false;}
 }
 // After an error, read the return again: the error may hide a hold or a decision already made.
 async function settleFailed(e){
@@ -520,10 +651,12 @@ async function settleFailed(e){
   if(stale(gen))return;
   if(cur){px.status=cur.status;if(['COMPLETED','DENIED','PENDING_MANAGER'].includes(cur.status))return applyPossimOutcome(cur);}
   S.tender=null;S.cashFresh=true;
-  const restricted=e.code==='SCOPE_RESTRICTED';
+  if(cur)px.status=cur.status;
   recordEvent('assessment_failed',{backend:'possim',returnId:px.returnId,httpStatus:e.status,code:e.code,returnStatus:cur?cur.status:null});
-  showMsg(restricted?'PosSim refused the refund: '+e.message+'. A manager has to clear the restriction in PosSim first.':
-    (e.status===500?'PosSim could not finish checking the refund ('+(e.code||'error')+': '+e.message+'). Choose the tender again to retry.':'PosSim did not complete the refund: '+e.message),'tenders');
+  const detail=e.message||('HTTP '+e.status);
+  if(e.code==='SCOPE_RESTRICTED')return showMsg('PosSim refused the refund ('+e.code+'): '+detail+'. A manager must clear the restriction or grant in PosSim before retrying.','tenders');
+  if(e.status===500)return showMsg('PosSim could not finish checking the refund ('+(e.code||'error')+': '+detail+'). Choose the tender again to retry.','tenders');
+  showMsg('PosSim did not complete the refund'+(e.code?' ('+e.code+')':'')+': '+detail,'tenders');
 }
 function applyPossimOutcome(ret){
   const px=S.px,d=ret.decision||{},why=d.governingReason||(ret.assessment&&ret.assessment.decision)||'';
@@ -557,9 +690,12 @@ function possimHold(ret,why){
   const id=ret.returnId,a=ret.assessment,d=ret.decision||{};
   const reasons=a&&Array.isArray(a.reasons)?a.reasons.filter(x=>Number(x.points)>0).map(x=>({text:riskText(x.code,x.detail),points:Number(x.points)})):
     (d.reasonCodes||[]).filter(c=>c===d.governingReason).map(c=>({text:riskText(c),points:null}));
+  if(why==='BLIND_RETURN_REVIEW')reasons.unshift({text:riskText(why),points:null});
   openRiskReview({
     source:'PosSim',level:a?a.level:null,score:a?Number(a.score):null,reasons,priority:d.reviewPriority||null,
-    cause:a?'The risk check rated this return '+String(a.level).toLowerCase()+' risk and is holding it for a manager.':'PosSim is holding this return for a manager: '+riskText(why)+'.',
+    cause:why==='BLIND_RETURN_REVIEW'
+      ?'A blind return stays with a manager until it is approved or denied.'+(a?' The risk score is '+String(a.level).toLowerCase()+' ('+a.score+').':'')
+      :(a?'The risk check rated this return '+String(a.level).toLowerCase()+' risk and is holding it for a manager.':'PosSim is holding this return for a manager: '+riskText(why)+'.'),
     refund:Number(ret.refundTotal),ref:'PosSim return '+id,userLabel:'PosSim manager user name',leaveLabel:'Leave on Hold',
     leave:()=>{recordEvent('high_risk_approval_result',{backend:'possim',returnId:id,result:'left_on_hold'});addLog('AUTH','Return '+id+' left on hold in PosSim. No refund paid.');S.review=null;S.tender=null;cancelTxn();showMsg('Return '+id+' stays on hold in PosSim. No refund was paid. A manager can approve or deny it later from the manager queue.','sale');},
     decide:async(decision,cred)=>{
@@ -582,18 +718,25 @@ function possimHold(ret,why){
       applyPossimOutcome(res);
     }});
 }
-// The manager's credentials go as HTTP Basic on the register's session. If PosSim kept the manager on
-// that session, sign it out, so the register is not left with manager rights. The cashier signs on again.
+// Manager credentials go as HTTP Basic on this request only. Confirm the session cookie is still the cashier.
 async function checkSessionAfterManager(){
-  const me=await PSA.me().catch(()=>null),emp=S.signedInEmployee;
-  if(me&&emp&&String(me.employeeId)===emp.id)return;
+  const emp=S.signedInEmployee;let me;
+  try{me=await PSA.me();}
+  catch(e){
+    if(e.status===0){addLog('AUTH','Could not reach PosSim after the manager decision. The cashier stays signed in on this register.');return;}
+    if(e.status===401){addLog('AUTH','The PosSim session expired after the manager decision. Sign on again as the cashier.');await PSA.logout().catch(()=>{});S.reauth=true;return;}
+    if(e.status===403){addLog('AUTH','PosSim refused session check after the manager decision. The cashier stays signed in on this register.');return;}
+    addLog('AUTH','Could not confirm the PosSim session after the manager decision ('+e.message+'). The cashier stays signed in on this register.');
+    return;
+  }
+  if(emp&&String(me.employeeId)===String(emp.id))return;
   addLog('AUTH','The PosSim session no longer belongs to '+(emp?emp.name:'the cashier')+'. Signing out; sign on again after this transaction.');
   await PSA.logout().catch(()=>{});
   S.reauth=true;
 }
 /* ---------- risk review and manager decision (both modes) ---------- */
 // Plain-language text for the risk rules and hold reasons PosSim can return, and the demo switch.
-const RISK_TEXT={HIGH_VALUE:'Refund of $200 or more',SHORT_WINDOW_OPENED:'Opened or used item returned within 7 days of the sale',DAMAGED:'Item is damaged',WRONG_ITEM:'Reason given: wrong item',FREQUENT_RETURNS:'Customer has 3 or more returns in 90 days',REPEAT_SKU:'Customer returned this product before',NO_CUSTOMER:'No customer on the return',HIGH_RISK_CATEGORY:'Item is in a high-risk category',CASHIER_VELOCITY:'Many returns by this cashier today',INSUFFICIENT_HISTORY:'Too little refund history to compare amounts',AMOUNT_ANOMALY:'Refund is well above this customer\'s usual amount',AGENT_UNAVAILABLE:'The risk scorer did not answer',STOP_LOSS:'The refund limit for this customer or cashier would be exceeded',ROUTE_MANAGER_REVIEW:'The risk check asked for a manager',SCOPE_RESTRICTED:'This customer or cashier is restricted',BEHAVIOUR_HIGH_PRIORITY_REVIEW:'The return pattern needs a high-priority review',BEHAVIOUR_MANAGER_APPROVAL_RECOMMENDED:'The return pattern needs a manager',demo_switch_set_to_high:'The Demo RETURNA answer switch is set to High risk'};
+const RISK_TEXT={BLIND_RETURN_REVIEW:'Blind returns are reviewed by a manager',HIGH_VALUE:'Refund of $200 or more',SHORT_WINDOW_OPENED:'Opened or used item returned within 7 days of the sale',DAMAGED:'Item is damaged',WRONG_ITEM:'Reason given: wrong item',FREQUENT_RETURNS:'Customer has 3 or more returns in 90 days',REPEAT_SKU:'Customer returned this product before',NO_CUSTOMER:'No customer on the return',HIGH_RISK_CATEGORY:'Item is in a high-risk category',CASHIER_VELOCITY:'Many returns by this cashier today',INSUFFICIENT_HISTORY:'Too little refund history to compare amounts',AMOUNT_ANOMALY:'Refund is well above this customer\'s usual amount',AGENT_UNAVAILABLE:'The risk scorer did not answer',STOP_LOSS:'The refund limit for this customer or cashier would be exceeded',ROUTE_MANAGER_REVIEW:'The risk check asked for a manager',SCOPE_RESTRICTED:'This customer or cashier is restricted',BEHAVIOUR_HIGH_PRIORITY_REVIEW:'The return pattern needs a high-priority review',BEHAVIOUR_MANAGER_APPROVAL_RECOMMENDED:'The return pattern needs a manager',demo_switch_set_to_high:'The Demo RETURNA answer switch is set to High risk'};
 const riskText=(code,detail)=>RISK_TEXT[code]||detail||String(code||'unknown reason').replace(/_/g,' ').toLowerCase();
 // r: {source, level, score, reasons:[{text,points}], priority, cause, refund, ref, userLabel, leaveLabel, leave(), decide(decision,{user,pw,note})}
 function openRiskReview(r){
@@ -1107,7 +1250,8 @@ function renderSide(){
   let nt=(CFG&&CFG.isConnected()&&CONNECTED_NOW[sc])||NOW[sc]||'';
   if(sc==='tenders'){const dt=defaultTender();if(dt>0)nt='The original sale was paid by card, so '+TENDERS[dt]+' is pre-selected. Press OK to try it, or choose Cash.';}
   $('#now').innerHTML='<b>Do this now</b>'+esc(nt);
-  const chips=(sc==='sale'||(sc==='retScan'&&allows('blindReturn')))?'<span style="font-size:13px;color:var(--muted);align-self:center">Fill the scan field:</span>'+Object.keys(ITEMS).map(n=>'<button type="button" class="chip" data-fill="'+n+'">'+n+' '+ITEMS[n].name+'</button>').join(''):'';
+  const chipBtn=(n,label)=>'<button type="button" class="chip" data-fill="'+esc(n)+'">'+esc(n)+' '+esc(label)+'</button>';
+  const chips=sc==='sale'?'<span style="font-size:13px;color:var(--muted);align-self:center">Fill the scan field:</span>'+Object.keys(ITEMS).map(n=>chipBtn(n,ITEMS[n].name)).join(''):(sc==='retScan'&&allows('blindReturn')?(CONN()?'<span style="font-size:13px;color:var(--muted);align-self:center">Catalogue SKUs. PosSim sets the price:</span>'+CATALOGUE_SKUS.map(x=>chipBtn(x[0],x[1])).join(''):'<span style="font-size:13px;color:var(--muted);align-self:center">Fill the scan field:</span>'+Object.keys(ITEMS).map(n=>chipBtn(n,ITEMS[n].name)).join('')):'');
   let chips2=chips;
   if(sc==='receiptFind'){
     const own=customerSales(),late=x=>!CONN()&&x.daysAgo>WINDOW;// PosSim has no return window.
