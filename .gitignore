@@ -33,3 +33,11 @@ build/
 .vscode/
 .DS_Store
 /data/
+
+### Frontend / local ###
+node_modules/
+*.log
+.env
+.env.local
+.claude/
+.integration-tmp/
