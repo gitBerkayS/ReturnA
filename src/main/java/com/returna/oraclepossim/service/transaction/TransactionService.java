@@ -9,9 +9,7 @@ import com.returna.oraclepossim.model.transaction.RetailTransaction;
 import com.returna.oraclepossim.model.transaction.RetailTransactionLine;
 import com.returna.oraclepossim.model.transaction.TransactionStatus;
 import com.returna.oraclepossim.model.transaction.TransactionType;
-import com.returna.oraclepossim.repository.transaction.RetailTransactionLineRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,33 +20,28 @@ import java.util.List;
 public class TransactionService {
 
     private final RetailTransactionRepository transactions;
-    private final RetailTransactionLineRepository lines;
 
-    public TransactionService(RetailTransactionRepository transactions, RetailTransactionLineRepository lines) {
+    public TransactionService(RetailTransactionRepository transactions) {
         this.transactions = transactions;
-        this.lines = lines;
     }
 
     public TransactionResponse getTransactionById(Long id) {
-        RetailTransaction transaction = transactions.findById(id)
-                .orElseThrow(() -> new TransactionNotFoundException(id));
-        if (!isCompletedSale(transaction)) {
-            throw new TransactionNotEligibleException(id);
-        }
-        return toResponse(transaction);
+        return transactions.findByIdAndTypeAndStatus(id, TransactionType.SALE, TransactionStatus.COMPLETED)
+                .map(this::toResponse)
+                .orElseThrow(() -> transactions.existsById(id)
+                        ? new TransactionNotEligibleException(id)
+                        : new TransactionNotFoundException(id));
     }
 
     public List<TransactionResponse> searchByReceiptNumber(String receiptNumber) {
         if (receiptNumber == null || receiptNumber.isBlank()) {
             throw new MissingReceiptNumberException();
         }
-        List<RetailTransaction> matches = transactions.findByReceiptNumber(receiptNumber);
-        if (matches.isEmpty()) {
+        if (!transactions.existsByReceiptNumber(receiptNumber)) {
             throw new TransactionNotFoundException(receiptNumber);
         }
-        List<RetailTransaction> sales = matches.stream()
-                .filter(this::isCompletedSale)
-                .toList();
+        List<RetailTransaction> sales = transactions.findByReceiptNumberAndTypeAndStatus(
+                receiptNumber, TransactionType.SALE, TransactionStatus.COMPLETED);
         if (sales.isEmpty()) {
             throw new TransactionNotEligibleException(receiptNumber);
         }
@@ -57,13 +50,8 @@ public class TransactionService {
                 .toList();
     }
 
-    private boolean isCompletedSale(RetailTransaction transaction) {
-        return transaction.getType() == TransactionType.SALE
-                && transaction.getStatus() == TransactionStatus.COMPLETED;
-    }
-
     private TransactionResponse toResponse(RetailTransaction transaction) {
-        List<TransactionLineResponse> items = lines.findByTransactionId(transaction.getId()).stream()
+        List<TransactionLineResponse> items = transaction.getLines().stream()
                 .map(this::toLine)
                 .toList();
         return new TransactionResponse(

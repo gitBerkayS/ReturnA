@@ -18,6 +18,13 @@ public interface RetailTransactionRepository extends JpaRepository<RetailTransac
 
     List<RetailTransaction> findByReceiptNumber(String receiptNumber);
 
+    boolean existsByReceiptNumber(String receiptNumber);
+
+    List<RetailTransaction> findByReceiptNumberAndTypeAndStatus(
+            String receiptNumber, TransactionType type, TransactionStatus status);
+
+    Optional<RetailTransaction> findByIdAndTypeAndStatus(Long id, TransactionType type, TransactionStatus status);
+
     Optional<RetailTransaction> findByReceiptNumberAndStoreIdAndRegisterIdAndBusinessDate(
             String receiptNumber, String storeId, String registerId, LocalDate businessDate);
 
