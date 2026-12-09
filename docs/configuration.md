@@ -1,0 +1,109 @@
+# Configuration
+
+POS settings are in `src/main/resources/application.properties`. Agent settings are in `returna-agent/src/main/resources/application.properties`.
+
+## POS
+
+| Property | Default | Effect |
+| --- | --- | --- |
+| `spring.profiles.active` | `dev` | Loads [development seed data](#development-data). |
+| `spring.datasource.url` | `jdbc:h2:mem:possim;DB_CLOSE_DELAY=-1` | In-memory database. Data lasts until the process exits. |
+| `spring.datasource.username` | `sa` | H2 user. |
+| `spring.datasource.password` | `possim` | H2 password. |
+| `spring.h2.console.enabled` | `true` | Console at `/h2-console`. CSRF is ignored for `/h2-console/**`. |
+| `spring.h2.console.path` | `/h2-console` | Console path. |
+| `spring.jpa.hibernate.ddl-auto` | `update` | Schema is updated on startup. |
+| `spring.web.error.include-message` | `always` | Authenticated error JSON includes `message`. See [Errors](api/errors.md). |
+| `possim.tender.authorization-route` | `local` | `local` or `returna`. See [Architecture](architecture.md). |
+| `possim.returna.base-url` | `http://localhost:8081` | Agent origin. A trailing slash is removed. |
+| `possim.returna.read-timeout` | `2s` | Connect timeout and read timeout for the agent call. |
+| `possim.currency` | `CAD` | `currency` on return responses, exposure reservations, and the agent request. |
+| `possim.exposure.policy-version` | `returna-exposure-v1` | Stamped on a reservation when it is claimed. Bump it when a ceiling changes. |
+| `possim.exposure.customer-limit` | `1000.00` | Automatic customer ceiling for a rolling 24 hours. An equal total may settle. |
+| `possim.exposure.employee-limit` | `2000.00` | Automatic employee ceiling for the calendar day. An equal total may settle. |
+| `possim.exposure.zone` | empty | Zone for the employee exposure day. Empty uses the JVM default zone, which is also what the v1 cashier-day count uses. |
+
+These ceilings are simulator defaults. They are not measured fraud thresholds. Exposure is independent of the v1 behaviour score.
+
+### Durable database
+
+The default datasource is in-memory H2. It does not keep reservations or settlements across a process restart. A file-backed profile is provided for that:
+
+```bash
+./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.profiles.active=dev,durable"
+```
+
+`application-durable.properties` points JDBC at `./data/possim`. The dev profile still loads the sample employees, products, and sales. `./data/` is local runtime state.
+
+The server port is Spring Boot's default, `8080`, unless `server.port` is set.
+
+Start the POS on the Returna route:
+
+```bash
+./mvnw spring-boot:run -Dspring-boot.run.arguments="--possim.tender.authorization-route=returna"
+```
+
+The agent process:
+
+```bash
+./mvnw -f returna-agent/pom.xml spring-boot:run
+```
+
+## Returna agent
+
+| Property | Default | Effect |
+| --- | --- | --- |
+| `server.port` | `8081` | Agent listen port. |
+| `returna.policy.cashier-returns-today` | `5` | `CASHIER_VELOCITY` fires when `history.cashierCompletedReturnsToday` reaches this value. |
+
+The agent does not set `spring.web.error.include-message`. Its `400` body omits `message`.
+
+## Development data
+
+`DemoTransactionLoader` runs only in the `dev` profile. It upserts by natural key:
+
+| Record | Key | On startup |
+| --- | --- | --- |
+| Employee | username | Password hash and role are updated. |
+| Customer | email | Inserted if the email is absent. |
+| Product | SKU | Description, current price, and risk category are updated. |
+| Sale | receipt + store + register + business date | Inserted only when that key is absent. |
+
+Restarting the process loads an empty H2 database, so the sales are inserted again. A second insert in the same process does not duplicate a sale.
+
+### Accounts
+
+| Username | Password | Role |
+| --- | --- | --- |
+| `cashier` | `dev-password` | `CASHIER` |
+| `manager` | `dev-password` | `MANAGER` |
+
+The password is encoded with BCrypt on each startup. These accounts are not created when the `dev` profile is off.
+
+### Customers and products
+
+| Customer | Email | Phone |
+| --- | --- | --- |
+| Ada Lovelace | `ada@example.com` | `555-0100` |
+| Grace Hopper | `grace@example.com` | `555-0101` |
+
+| SKU | Description | Current price | `returnRiskCategory` |
+| --- | --- | --- | --- |
+| `SONY-001` | Sony Headphones | `349.99` | `HIGH` |
+| `NIKE-002` | Running Shoes | `89.99` | `NORMAL` |
+| `BOTTLE-003` | Water Bottle | `12.50` | `NORMAL` |
+| `JACKET-004` | Winter Jacket | `349.99` | `HIGH` |
+
+Current price is not the price paid, and it is not a field on the [sale response](api/transactions.md#sale-object). The agent request sends it as `currentPrice`, half-up to two decimal places. `HIGH` adds the `HIGH_RISK_CATEGORY` reason.
+
+### Sales
+
+All three are `COMPLETED` sales at store `001`, register `02`, business date `2026-10-27`, occurred at `2026-10-27T12:00:00Z`, recorded by `cashier`.
+
+| Receipt | Customer | Tender on the sale | Lines, quantity at the price paid |
+| --- | --- | --- | --- |
+| `100001` | Ada Lovelace | `CASH` | `SONY-001`, 1 at `299.99` |
+| `100002` | Grace Hopper | `ORIGINAL_CARD` | `NIKE-002`, 2 at `89.99`; `BOTTLE-003`, 3 at `12.50` |
+| `100003` | Ada Lovelace | `STORE_CREDIT` | `JACKET-004`, 2 at `199.99` |
+
+The sale tender is the tender used at purchase. It does not select the refund tender. Refund lookup returns `actualUnitPrice` at scale 4 (`299.9900`). Database ids are assigned on insert; receipt numbers are the stable keys.
