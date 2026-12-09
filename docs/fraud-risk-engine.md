@@ -1,6 +1,8 @@
 # Fraud risk engine design
 
-The later sections are the design for work that is not implemented. Section 1 describes the system that is. Exposure reservation, the two ceilings, reserved sale quantity, activity evidence, and `settled_at` are implemented. `returna-policy-v1` remains the live scorer. None of the provisional numbers below are measured fraud rates.
+**Status: historical design, not the implemented engine.** The running policies are `returna-behaviour-v1.1`, `returna-exposure-v1`, and `returna-restriction-v1`, documented in [Risk and decision engine](risk-engine.md) and [Restrictions](restrictions.md). Sections below propose a `returna-policy-v2` and scope states that were not built. Several "response today" notes are stale: a manager cannot approve a return they opened, a `PENDING_MANAGER` reservation holds quantity, `CANCELLED` is assigned by authorization recovery, sale lookup requires an employee, and customer search plus purchase history are implemented reads. Where this file disagrees with the source or with the technical reference, those win. Disagreements are listed in [Limitations](limitations.md#documentation-discrepancies).
+
+The later sections are the design for work that is not implemented. Section 1 was written as a description of the system and has not been kept in step with it. Exposure reservation, the two ceilings, reserved sale quantity, activity evidence, and `settled_at` are implemented. `returna-policy-v1` remains the live scorer. None of the provisional numbers below are measured fraud rates.
 
 Labels used below:
 
@@ -23,7 +25,7 @@ The client cannot submit a unit price, a refund total, or a tender amount. The r
 
 `possim.tender.authorization-route` chooses the route. The default `local` route returns `APPROVE` with no assessment whenever the return still has lines, a positive total, and a tender type. The `returna` route `POST`s the context to `/api/v1/evaluate`. Connect and read timeouts are both `possim.returna.read-timeout` (default 2s). Any other route name fails the call with 500 after the return may already be `PENDING_AUTHORIZATION`.
 
-`POST /api/v1/returns/evaluate`, customer routes, return cancel, and return patch are stubs and answer `501`. No events API is registered. The browser event catalog is not ingested. There is no offline queue, no drawer, no till count, no post-void, and no processor integration.
+`POST /api/v1/returns/evaluate`, `POST` and `PATCH` customer routes, return cancel, and return patch are stubs and answer `501`. Customer search, profile, purchases, transactions, and activity are reads. POS events are stored as client-reported evidence and do not settle a refund. There is no offline queue, no drawer, no till count, no post-void, and no processor integration.
 
 ### Lifecycle that can actually happen
 

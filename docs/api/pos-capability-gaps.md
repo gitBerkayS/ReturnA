@@ -1,30 +1,24 @@
 # POS capability gaps
 
-These capabilities are required by the cashier sequence and by [Fraud cases](../fraud-cases.md). They are not implemented. The `501` routes stay `501`. POS event ingestion records a claim and does not perform any of them.
+The sections below are required by the cashier sequence and by [Fraud cases](../fraud-cases.md). Customer search and purchase history are implemented as reads. The remaining sections are not implemented. Their `501` routes stay `501`. POS event ingestion records a claim and does not perform any of them.
 
 ## Customer search
 
-Required data: the customer record is `id`, `name`, `email`, and `phone`. There is no search index and no result limit.
+Implemented. `GET /api/v1/customers?query=` returns a page of customer ids, names, emails, and phones. The contract is [Customers](customers.md#get-apiv1customers).
 
-API: `GET /api/v1/customers?query=` exists and returns `501`. The query is not read. A search response needs a stable customer id the later return can store, and it must not echo raw search text into an event or an activity row.
+The query is required, each page holds at most 50 customers, and the raw query is not written to an activity row or a POS event. Search does not create a customer, attach one, or change a restriction. Any authenticated employee may search.
 
-Authorization: any authenticated employee may search once the route exists. Search is not a manager grant and must not change a restriction.
-
-Financial integrity: search reads customers. It does not create a customer, attach one, or move money.
-
-Fraud cases: [Searching for someone else's purchase](../fraud-cases.md#searching-for-someone-elses-purchase). The signal is repeated searches, profile views, and a later attachment or mismatch. The search string itself stays withheld.
+Fraud cases: [Searching for someone else's purchase](../fraud-cases.md#searching-for-someone-elses-purchase). The signal is still repeated searches, profile views, and a later attachment or mismatch. This route does not record the search string, so that signal is not produced here. A client may still send `customer_search_submitted` through [POS events](pos-events.md). That row stores field names and a result count, not the text.
 
 ## Customer purchase history
 
-Required data: completed sale lines already store the customer, the SKU, the quantity, and the unit price paid. The sale API omits the customer. History is not exposed.
+Implemented. `GET /api/v1/customers/{customerId}/purchases` lists completed sale lines and the refundable quantity. `/transactions` lists the customer's sales and returns. `/activity` lists server activity and client events linked to those transactions. The contract is [Customers](customers.md).
 
-API: `GET /api/v1/customers/{customerId}/purchases`, `/transactions`, and `/activity` return `501`. A history response should list completed sale lines for that customer, including remaining returnable quantity. The optional `sku` parameter on purchases is not read.
+The employee who can open a return can read the history. The response does not reserve quantity and does not authorize a refund. Remaining quantity and the price paid come from the sale lines and from the same return-quantity calculation the refund engine uses. The client does not supply either.
 
-Authorization: the employee who can open a return can read the history used to open it. The response is a read. It does not reserve quantity.
+`POST /api/v1/customers` and `PATCH /api/v1/customers/{customerId}` are still `501`.
 
-Financial integrity: remaining quantity and the price paid come from the sale lines. The client does not supply either.
-
-Fraud cases: [Refund of an item not in purchase history](../fraud-cases.md#refund-of-an-item-not-in-purchase-history), [Declined purchase-history check followed by a no-receipt return](../fraud-cases.md#declined-purchase-history-check-followed-by-a-no-receipt-return), [Same purchase refunded more than once](../fraud-cases.md#same-purchase-refunded-more-than-once), and [Wardrobing](../fraud-cases.md#wardrobing). Wardrobing still needs an inspection result. History alone does not decide it.
+Fraud cases: [Refund of an item not in purchase history](../fraud-cases.md#refund-of-an-item-not-in-purchase-history), [Declined purchase-history check followed by a no-receipt return](../fraud-cases.md#declined-purchase-history-check-followed-by-a-no-receipt-return), [Same purchase refunded more than once](../fraud-cases.md#same-purchase-refunded-more-than-once), and [Wardrobing](../fraud-cases.md#wardrobing). Wardrobing still needs an inspection result. History alone does not decide it. A purchase-history miss does not open a return.
 
 ## Customer-associated returns
 

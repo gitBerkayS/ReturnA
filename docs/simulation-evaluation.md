@@ -1,5 +1,7 @@
 # RETURNA Phase 7.1: simulation validation and tender-divergence review
 
+**Status: validation evidence from a synthetic study.** It is not a production fraud rate, and it is not the test catalogue. How the suite is organized is [Testing](testing.md). The figures below were recorded by that study. The calibration matrices match `target/simulation-report.md` from the successful suite recorded there. Regenerating them rewrites that file. This file is the narrative that was kept.
+
 These figures are synthetic labels on activity the return API can represent. A behavioural score is not a probability of fraud. A manager approval is not a legitimacy label. A hold is not a confirmed fraud event. Nothing in this document is a measured production fraud rate.
 
 The shipped policy is unchanged. `application.properties` still has behaviour enforcement `shadow`, restriction enforcement `off`, customer ceiling `1000.00`, employee ceiling `2000.00`, tender base `12`, and policy `returna-behaviour-v1.1`. The tender-base-20 candidate is not applied. Phase 8 did not change these parameters. See [security review](security-review.md).

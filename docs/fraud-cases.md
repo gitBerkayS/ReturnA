@@ -1,5 +1,7 @@
 # Return fraud cases
 
+**Status: domain reference.** These patterns are review conditions. They are not the detection rules in the running POS. The backend can store the register catalog, and the decision engine does not read those rows. The implemented indicators are in [Risk and decision engine](risk-engine.md). Cases that are not implemented stay in this file on purpose.
+
 Reference for the return-fraud patterns RETURNA is meant to recognize and evaluate. A matching pattern is a reason to inspect the evidence. It does not establish fraudulent intent, and it does not decide whether a refund should be paid.
 
 An attempted refund and a settled refund are separate facts. A later correction, cancellation, or reversal changes what was actually paid. Compare amounts in one currency at a time. The examples below were written as decimal currency amounts. On a transaction that mixes a return with a sale, the net amount paid or refunded can hide the size of the return credit. The return-line value is the quantity times the unit refund price.

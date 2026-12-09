@@ -1,5 +1,7 @@
 # RETURNA Phase 8: security, reliability, and backend integrity
 
+**Status: phase record.** The standing security description is [Security](security.md). The test count below is the count recorded at the end of this pass. It is not a later measurement. Re-run `./mvnw test` for the tree you have. See [Testing](testing.md).
+
 Phase 8 is a hardening pass. It does not add fraud rules, change weights, ceilings, windows, or restriction triggers, and it does not turn enforcement on. Behaviour stays `shadow`. Restrictions stay `off`. Tender base stays `12`. Policy versions stay `returna-behaviour-v1.1`, `returna-exposure-v1`, and `returna-restriction-v1`.
 
 The suite before these corrections was 276 tests, 0 failures. After them it is 284 tests, 0 failures, 0 errors, 0 skipped.

@@ -36,22 +36,31 @@ Use the `durable` profile when rows must survive a restart and enforcement stays
 
 ## Documentation
 
-- [Frontend integration](docs/api/frontend-integration.md) — cashier sequence, holds, restrictions, grants, cycles, recovery, and error codes
-- [POS events](docs/api/pos-events.md) — client-reported register events
-- [API](docs/api/README.md) — route index
-- [Authentication](docs/api/authentication.md) — session and CSRF
-- [Errors](docs/api/errors.md) — HTTP bodies
+The map of what is current, what is historical, and what is domain reference is [docs/README.md](docs/README.md).
+
+Start here:
+
+- [Configuration](docs/configuration.md) — properties, profiles, accounts, seed data, logging
+- [Architecture](docs/architecture.md) — components, the authorization route, and the Returna agent
+- [Risk and decision engine](docs/risk-engine.md) — behaviour policy, exposure ceilings, and decision order
+- [Workflows](docs/workflows.md) — return, review, restriction, and recovery sequences
+- [Persistence](docs/persistence.md) — schema, locks, and what survives a restart
+- [API](docs/api/README.md) — routes, including stubs that return `501`
+- [Frontend integration](docs/api/frontend-integration.md) — cashier sequence and error contract
 - [Restrictions](docs/restrictions.md) — trigger rules and grant coverage
-- [Architecture](docs/architecture.md) — authorization routes and the Returna agent
-- [Configuration](docs/configuration.md) — properties, accounts, and seed data
-- [Simulation](docs/simulation-evaluation.md) — synthetic policy comparison
-- [Security review](docs/security-review.md) — deployment limits from the hardening pass
+- [Security](docs/security.md) — sessions, the agent token, and current limits
+- [Testing](docs/testing.md) — what the suite verifies
+- [Limitations](docs/limitations.md) — gaps that are not implemented behaviour
+
+The [simulation](docs/simulation-evaluation.md) is a synthetic study, not a measured fraud rate. The [fraud-risk design](docs/fraud-risk-engine.md) is not the running engine.
 
 ## Limitations
 
-- Ceilings, behaviour weights, and restriction triggers are simulator settings. The [simulation](docs/simulation-evaluation.md) is not a measured fraud rate, and it is not a reason to turn enforcement on in the shipped file.
-- `POST /api/v1/returns/evaluate`, customer routes, return patch, return cancel, and price-limit lookup answer `501`. Customer search, purchase history, blind returns, price overrides, and manual discounts are not implemented. The gap list is [POS capability gaps](docs/api/pos-capability-gaps.md).
+- Ceilings, behaviour weights, and restriction triggers are simulator settings. The simulation is not a reason to turn enforcement on in the shipped file.
+- Customer search and purchase history are reads. `POST` and `PATCH` customer routes, `POST /api/v1/returns/evaluate`, return patch, return cancel, price-limit lookup, and `GET /api/v1/health` answer `501`. Blind returns, price overrides, and manual discounts are not implemented. The gap list is [POS capability gaps](docs/api/pos-capability-gaps.md).
 - `POST /api/v1/pos-events` stores client-reported register events. Those events do not score risk and do not settle a refund.
 - The status `APPROVED` is unused. `CANCELLED` is used only by manager recovery of `PENDING_AUTHORIZATION`.
 - Cookies are not marked `Secure`. The H2 console is localhost-only and requires an employee session.
-- There is no migration framework. `spring.jpa.hibernate.ddl-auto` is `update`.
+- There is no migration framework. `spring.jpa.hibernate.ddl-auto` is `update`. The database is in-memory H2 unless `durable` or `demo` is selected.
+
+The full list is [Limitations](docs/limitations.md).

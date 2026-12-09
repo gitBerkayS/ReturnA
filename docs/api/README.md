@@ -2,7 +2,9 @@
 
 Base URL: `http://localhost:8080/api/v1`
 
-The POS API covers employee sessions, completed-sale lookup, the return workflow, manager review, scope restrictions, and authorization recovery. The client sequence, including holds, grants, cycles, and machine-readable errors, is the [frontend integration contract](frontend-integration.md). Refund scoring is not part of this API. It runs in the [Returna agent](../architecture.md#returna-agent) when `possim.tender.authorization-route=returna`.
+The POS API covers employee sessions, completed-sale lookup, the return workflow, manager review, scope restrictions, and authorization recovery. The client sequence, including holds, grants, cycles, and machine-readable errors, is the [frontend integration contract](frontend-integration.md).
+
+`POST /api/v1/returns/{returnId}/complete` is the authorization call. The route proposal and the [decision engine](../risk-engine.md) both run inside it. `POST /api/v1/returns/evaluate` is a stub and returns `501`. The [Returna agent](../architecture.md#returna-agent) scores only when `possim.tender.authorization-route=returna`. Timeouts, retries, and idempotency for that call are in [Workflows](../workflows.md#authorization).
 
 ## Conventions
 
@@ -51,6 +53,11 @@ Use the `JSESSIONID` from the login response on later calls. Read `XSRF-TOKEN` f
 | `POST` | `/api/v1/auth/logout` | Employee, CSRF | [End the session](authentication.md#post-apiv1authlogout) |
 | `GET` | `/api/v1/transactions` | Employee | [Search completed sales by receipt](transactions.md#get-apiv1transactions) |
 | `GET` | `/api/v1/transactions/{id}` | Employee | [Get one completed sale](transactions.md#get-apiv1transactionsid) |
+| `GET` | `/api/v1/customers` | Employee | [Search customers](customers.md#get-apiv1customers) |
+| `GET` | `/api/v1/customers/{customerId}` | Employee | [Get one customer](customers.md#get-apiv1customerscustomerid) |
+| `GET` | `/api/v1/customers/{customerId}/purchases` | Employee | [Purchase history](customers.md#get-apiv1customerscustomeridpurchases) |
+| `GET` | `/api/v1/customers/{customerId}/transactions` | Employee | [Sales and returns for a customer](customers.md#get-apiv1customerscustomeridtransactions) |
+| `GET` | `/api/v1/customers/{customerId}/activity` | Employee | [Server activity and linked client events](customers.md#get-apiv1customerscustomeridactivity) |
 | `POST` | `/api/v1/returns` | Employee, CSRF | [Open a return](returns.md#post-apiv1returns) |
 | `GET` | `/api/v1/returns/{returnId}` | Employee | [Get a return](returns.md#get-apiv1returnsreturnid) |
 | `POST` | `/api/v1/returns/{returnId}/items` | Employee, CSRF | [Add a return item](returns.md#post-apiv1returnsreturniditems) |
@@ -78,19 +85,14 @@ These handlers exist and respond with an empty `501` after authentication succee
 | Method | Path | Access |
 | --- | --- | --- |
 | `GET` | `/api/v1/health` | Employee |
-| `GET` | `/api/v1/customers` | Employee |
-| `GET` | `/api/v1/customers/{customerId}` | Employee |
 | `POST` | `/api/v1/customers` | Employee, CSRF |
 | `PATCH` | `/api/v1/customers/{customerId}` | Employee, CSRF |
-| `GET` | `/api/v1/customers/{customerId}/activity` | Employee |
-| `GET` | `/api/v1/customers/{customerId}/transactions` | Employee |
-| `GET` | `/api/v1/customers/{customerId}/purchases` | Employee |
 | `PATCH` | `/api/v1/returns/{returnId}` | Employee, CSRF |
 | `POST` | `/api/v1/returns/{returnId}/cancel` | Employee, CSRF |
 | `POST` | `/api/v1/returns/evaluate` | Employee, CSRF |
 | `GET` | `/api/v1/returns/{returnId}/items/{returnItemId}/price-limits` | Employee |
 
-`GET /api/v1/customers` accepts an optional `query` parameter. `GET /api/v1/customers/{customerId}/purchases` accepts an optional `sku` parameter. Neither is read. `{customerId}` is a string. No request body is read.
+Customer reads are specified in [Customers](customers.md). `POST` and `PATCH` on a customer are still empty `501` responses. No request body is read.
 
 The authorization route is [configuration](../configuration.md), not a request field.
 

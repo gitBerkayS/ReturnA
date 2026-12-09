@@ -35,7 +35,7 @@ When the caller is authenticated, `@ResponseStatus` exceptions and `ResponseStat
 | `400` | Bean validation at the edge (missing required query parameter, unreadable JSON, unknown enum) or `RequestValidationException`. |
 | `401` | Invalid credentials while a session is already authenticated. Message: `Invalid username or password`. |
 | `403` | Authenticated, but the CSRF token is missing or does not match, or the role is not `MANAGER` on a manager route. `message` is `Forbidden` for both. |
-| `404` | Sale or return id is unknown, or the path has no handler (`No static resource ...`). |
+| `404` | Sale, return, or customer id is unknown, or the path has no handler (`No static resource ...`). |
 | `405` | Method does not match the handler. Message: `Method 'POST' is not supported.` |
 | `409` | The sale or return is in the wrong state for the operation, or two requests update the same return. |
 | `501` | The handler is a stub. Empty body. Authentication and CSRF are enforced first. |
@@ -77,7 +77,7 @@ A blocked create, item change, tender change, completion, or manager `APPROVE` i
 
 `complete` that is allowed to run and is then held is still `200`. The return `status` is `PENDING_MANAGER`. That is not a completed refund. The rules are in [Restrictions](../restrictions.md).
 
-A manager authorization or recovery conflict (`ReturnCompletionException`) and a validation failure (`RequestValidationException`) return `status`, `error`, `message`, and `path`. `SCOPE_RESTRICTED` keeps the body above and is not this envelope.
+A manager authorization or recovery conflict (`ReturnCompletionException`), a validation failure (`RequestValidationException`), and an unknown customer (`CustomerNotFoundException`) return `status`, `error`, `message`, and `path`. `SCOPE_RESTRICTED` keeps the body above and is not this envelope. An unknown customer message is `Customer {id} was not found`, or `Customer was not found` when the path is not a positive integer. The non-numeric path is not copied into the message.
 
 ## Operational failures
 

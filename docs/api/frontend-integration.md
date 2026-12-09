@@ -203,3 +203,5 @@ An agent timeout, a `401` from the agent, or a return id or version the POS cann
 Anonymous callers receive an empty `401`. Authenticated `400`, `403`, `404`, and `409` envelopes are in [Errors](errors.md). A `501` stub has an empty body. Authentication and CSRF are enforced before the stub.
 
 Sale lookup requires an employee. The sale payload has receipt, store, register, lines, and the price paid. It does not include the customer, the employee, or the tender.
+
+Customer lookup is a separate read. Search, profile, purchases, transactions, and activity are in [Customers](customers.md). A purchase-history response does not authorize the refund. Opening the return still uses the sale id, and the refund engine still checks the remaining quantity.

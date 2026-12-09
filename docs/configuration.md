@@ -33,7 +33,21 @@ POS settings are in `src/main/resources/application.properties`. Agent settings 
 | `possim.restriction.authorization-max-amount` | `2000.00` | The most one grant may allow. It is not added to either exposure ceiling. |
 | `possim.cors.allowed-origins` | empty | Exact browser origins that may call `/api/**` with credentials. Empty sends no CORS headers. A value containing `*` is rejected at startup. See [Authentication](api/authentication.md). |
 
-These ceilings are simulator defaults. They are not measured fraud thresholds. Exposure is independent of the v1 behaviour score.
+These ceilings are simulator defaults. They are not measured fraud thresholds. Exposure is independent of the behavioural score.
+
+### Behaviour weights
+
+`application.properties` sets `possim.behaviour.policy-version` and `possim.behaviour.enforcement` only. Point weights, caps, windows, and the band thresholds are field defaults on `BehaviourPolicy`. Spring binds `possim.behaviour.*` onto those fields when an operator sets them. Startup does not check that the policy version changed with the number. The defaults and the decision order are in [Risk and decision engine](risk-engine.md).
+
+### Logging and recovery
+
+There is no logging configuration in the repository. The process uses Spring Boot's default console logging. `BehaviourShadowService` logs a warning and discards the score when the post-commit shadow write fails. The settlement is already committed in that case. There is no request log and no separate audit file. Audit rows are `activity_events` in the same database. See [Persistence](persistence.md).
+
+Troubleshooting starts with the HTTP body. Authenticated errors include `message`. The five operational codes (`ROUTE_FAILED`, `BEHAVIOUR_EVALUATION_FAILED`, `FINANCIAL_EVALUATION_FAILED`, `DECISION_PERSISTENCE_FAILED`, `RESTRICTION_PERSISTENCE_FAILED`) are in [Security](security.md). A return left in `PENDING_AUTHORIZATION` is recovered by a manager, not by restarting the process. The call is [Workflows](workflows.md#authorization-recovery). Restarting the default in-memory database drops the return.
+
+The H2 console is at `http://localhost:8080/h2-console` after an employee login. JDBC URL, user, and password are the datasource properties above. Do not set `spring.h2.console.settings.web-allow-others`.
+
+Deployment that must keep rows uses the `durable` profile, or `demo` when the enforcement switches must be on. Both are H2 files. There is no other database, no migration tool, and no TLS terminator in this repository. Cookies are not marked `Secure`. The limits are [Limitations](limitations.md).
 
 ### Durable database
 

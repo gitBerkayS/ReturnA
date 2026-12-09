@@ -1,20 +1,36 @@
 # Architecture
 
-PosSim stores sales and returns. `POST /api/v1/returns/{returnId}/complete` has an empty body on every route. `TenderAuthorizationRouter` calls the route named by `possim.tender.authorization-route`. That route chooses the authorization decision. The decision sets the return `status`. An assessment is stored only when the route returns one.
+PosSim is the system of record. It stores sales and returns, reserves refund exposure, and writes the return status. The Returna agent is an optional stateless process. It scores one JSON context and stores nothing. The cashier client is not part of this repository. It calls the POS API.
+
+The authorization route proposes a decision. It does not by itself set the return status. `RefundDecisionEngine` applies exposure ceilings and, when behaviour enforcement is `enforce`, the behavioural recommendation. Restrictions, when they are on, can hold the same return or block later work. That order is [Risk and decision engine](risk-engine.md). The sequences are [Workflows](workflows.md).
 
 ```text
 complete
   → validate items, quantity, tender
-  → commit PENDING_AUTHORIZATION
-  → local | returna
-  → APPROVE → COMPLETED
-    DENY → DENIED
-    MANAGER_REVIEW → PENDING_MANAGER
+  → commit PENDING_AUTHORIZATION and a RESERVED exposure row
+  → route proposal: local | returna
+  → decision engine: exposure, behaviour mode, then restrictions if enforce
+    → APPROVE → COMPLETED
+      DENY → DENIED
+      MANAGER_REVIEW → PENDING_MANAGER
 ```
 
-`local` is the default. `returna` posts the return to the agent and applies the decision. Any other name fails the call with `500` after the return may already be `PENDING_AUTHORIZATION`.
+`POST /api/v1/returns/{returnId}/complete` has an empty body on every route. `TenderAuthorizationRouter` calls the route named by `possim.tender.authorization-route`. An assessment is stored only when the route returns one. The `local` route returns none.
 
-A selected tender is recorded before this call. The first database transaction also reserves the refund amount and the sale-line quantity, then commits `PENDING_AUTHORIZATION`. The route runs after that commit. `APPROVE` settles only when the reserved amount is inside both exposure ceilings. A route `APPROVE` over a ceiling becomes `PENDING_MANAGER` with `enforcement.code` `STOP_LOSS`. `DENY` releases the reservation. `MANAGER_REVIEW` keeps it. A manager `APPROVE` settles that one return without raising the ceiling. A manager `DENY` releases it.
+`local` is the default. `returna` posts the return to the agent and uses the agent's decision as the route proposal. Any other name fails the call with `500` after the return may already be `PENDING_AUTHORIZATION`.
+
+```mermaid
+flowchart LR
+    client[Cashier client]
+    pos[PosSim]
+    db[(H2)]
+    agent[Returna agent]
+    client -->|session and CSRF| pos
+    pos --> db
+    pos -->|only when the route is returna| agent
+```
+
+A selected tender is recorded before this call. The first database transaction reserves the refund amount and commits `PENDING_AUTHORIZATION`. Other returns treat a `RESERVED` claim as consuming the sale-line quantity. The route runs after that commit. A route `APPROVE` settles only when the reserved amount is inside both exposure ceilings and no enforced behavioural hold or uncovered restriction says otherwise. A route `APPROVE` over a ceiling becomes `PENDING_MANAGER` with governing reason `STOP_LOSS`. A route `DENY` stays a denial and releases the reservation. A route `MANAGER_REVIEW` keeps the reservation. The POS does not turn a route denial or a route manager review into an approval. A live scope grant can let a covered route `APPROVE` settle. A manager `APPROVE` settles that one held return without raising the ceiling. A manager `DENY` releases it. The opener cannot approve a return they opened.
 
 Exposure changes lock the customer when the return has one, then the employee who opened the return, then the original sale, then the return. While persistent restrictions are off, item edits lock the sale and then the return, and they do not take the customer lock. While `possim.restriction.enforcement=enforce`, return creation, item edits, tender changes, completion, and manager decisions lock the customer, then the involved employees in ascending id order, then the sale, then the return. The return row is refreshed after the lock so the status check sees the committed row.
 
