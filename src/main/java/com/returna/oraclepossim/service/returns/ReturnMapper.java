@@ -8,6 +8,7 @@ import com.returna.oraclepossim.dto.returns.TenderResponse;
 import com.returna.oraclepossim.model.transaction.RetailTransaction;
 import com.returna.oraclepossim.model.transaction.RetailTransactionLine;
 import com.returna.oraclepossim.model.transaction.TenderLine;
+import com.returna.oraclepossim.service.exposure.EnforcementMapper;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -19,9 +20,11 @@ import java.util.List;
 public class ReturnMapper {
 
     private final String currency;
+    private final EnforcementMapper enforcement;
 
-    public ReturnMapper(@Value("${possim.currency:CAD}") String currency) {
+    public ReturnMapper(@Value("${possim.currency:CAD}") String currency, EnforcementMapper enforcement) {
         this.currency = currency;
+        this.enforcement = enforcement;
     }
 
     public String currency() {
@@ -67,7 +70,8 @@ public class ReturnMapper {
                 RefundCalculator.money(total),
                 currency,
                 items,
-                tender);
+                tender,
+                enforcement.find(returnTx.getId()));
     }
 
     public ReturnAuthorizationContext toContext(RetailTransaction returnTx, BigDecimal refundTotal) {

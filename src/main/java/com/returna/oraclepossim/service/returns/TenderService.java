@@ -3,9 +3,11 @@ package com.returna.oraclepossim.service.returns;
 import com.returna.oraclepossim.authorization.AuthorizationResult;
 import com.returna.oraclepossim.authorization.ReturnAuthorizationContext;
 import com.returna.oraclepossim.authorization.TenderAuthorizationRouter;
+import com.returna.oraclepossim.dto.exposure.EnforcementResponse;
 import com.returna.oraclepossim.dto.returns.ReturnResponse;
 import com.returna.oraclepossim.dto.returns.SelectTenderRequest;
 import com.returna.oraclepossim.exception.RequestValidationException;
+import com.returna.oraclepossim.exception.exposure.FinancialHoldException;
 import com.returna.oraclepossim.exception.returns.ReturnCompletionException;
 import com.returna.oraclepossim.exception.returns.ReturnNotEditableException;
 import com.returna.oraclepossim.exception.returns.ReturnNotFoundException;
@@ -20,6 +22,8 @@ import com.returna.oraclepossim.model.transaction.TransactionType;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
 import com.returna.oraclepossim.repository.transaction.TenderLineRepository;
 import com.returna.oraclepossim.service.activity.ActivityEventDraft;
+import com.returna.oraclepossim.service.exposure.EnforcementMapper;
+import com.returna.oraclepossim.service.exposure.ExposureProjection;
 import com.returna.oraclepossim.service.exposure.ExposureService;
 import com.returna.oraclepossim.service.exposure.FinancialLockOrder;
 import com.returna.oraclepossim.service.activity.ActivityEventRecorder;
@@ -50,12 +54,13 @@ public class TenderService {
     private final ActivityEventRecorder events;
     private final FinancialLockOrder locks;
     private final ExposureService exposure;
+    private final EnforcementMapper enforcement;
     private final TransactionTemplate transactionsTemplate;
 
     public TenderService(RetailTransactionRepository transactions, TenderLineRepository tenders,
                          ReturnService returns, CurrentEmployee currentEmployee, ReturnMapper mapper,
                          TenderAuthorizationRouter authorization, ActivityEventRecorder events,
-                         FinancialLockOrder locks, ExposureService exposure,
+                         FinancialLockOrder locks, ExposureService exposure, EnforcementMapper enforcement,
                          PlatformTransactionManager transactionManager) {
         this.transactions = transactions;
         this.tenders = tenders;
@@ -66,6 +71,7 @@ public class TenderService {
         this.events = events;
         this.locks = locks;
         this.exposure = exposure;
+        this.enforcement = enforcement;
         this.transactionsTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -194,27 +200,47 @@ public class TenderService {
         BigDecimal total = RefundCalculator.total(returnTx.getLines());
         exposure.alignReservedAmount(returnTx, total);
         ActivityOutcome outcome;
+        boolean stopLoss = false;
         switch (result.decision()) {
-            case APPROVE -> {
-                exposure.settle(returnTx, total);
-                returnTx.getTenderLines().get(0).setAmount(total);
-                returnTx.setStatus(TransactionStatus.COMPLETED);
-                outcome = ActivityOutcome.APPROVED;
-            }
             case DENY -> {
                 exposure.release(returnTx);
                 returnTx.setStatus(TransactionStatus.DENIED);
                 outcome = ActivityOutcome.DENIED;
             }
             case MANAGER_REVIEW -> {
+                stopLoss = holdForStopLoss(returnTx);
                 returnTx.setStatus(TransactionStatus.PENDING_MANAGER);
                 outcome = ActivityOutcome.MANAGER_REVIEW;
+            }
+            case APPROVE -> {
+                stopLoss = holdForStopLoss(returnTx);
+                if (stopLoss) {
+                    returnTx.setStatus(TransactionStatus.PENDING_MANAGER);
+                    outcome = ActivityOutcome.MANAGER_REVIEW;
+                } else {
+                    exposure.settle(returnTx, total);
+                    returnTx.getTenderLines().get(0).setAmount(total);
+                    returnTx.setStatus(TransactionStatus.COMPLETED);
+                    outcome = ActivityOutcome.APPROVED;
+                }
             }
             default -> throw new ReturnCompletionException("Unsupported authorization decision");
         }
         transactions.saveAndFlush(returnTx);
-        recordAuthorizationDecision(returnTx, total, outcome, result);
+        recordAuthorizationDecision(returnTx, total, outcome, result, stopLoss);
         return ApplyResult.ok(mapper.toResponse(returnTx));
+    }
+
+    /**
+     * A route denial is not converted into a hold. Stop-loss only tightens an approval or a review.
+     */
+    private boolean holdForStopLoss(RetailTransaction returnTx) {
+        ExposureProjection projection = exposure.project(returnTx);
+        if (!projection.exceeds()) {
+            return false;
+        }
+        exposure.recordStopLoss(returnTx, projection);
+        return true;
     }
 
     private void rejectTerminalStatus(RetailTransaction returnTx) {
@@ -225,6 +251,10 @@ public class TenderService {
             throw new ReturnCompletionException("A denied return cannot be completed");
         }
         if (returnTx.getStatus() == TransactionStatus.PENDING_MANAGER) {
+            EnforcementResponse held = enforcement.find(returnTx.getId());
+            if (held != null && ExposureService.STOP_LOSS.equals(held.code())) {
+                throw new FinancialHoldException("Return is waiting for manager review", held);
+            }
             throw new ReturnCompletionException("Return is waiting for manager review");
         }
         if (returnTx.getStatus() == TransactionStatus.CANCELLED) {
@@ -259,11 +289,11 @@ public class TenderService {
                 ActivityOutcome.COMMITTED,
                 correlation,
                 "return:" + returnTx.getId() + ":attempt:" + correlation,
-                authorizationEvidence(returnTx, null)));
+                authorizationEvidence(returnTx, null, false)));
     }
 
     private void recordAuthorizationDecision(RetailTransaction returnTx, BigDecimal total, ActivityOutcome outcome,
-                                             AuthorizationResult result) {
+                                             AuthorizationResult result, boolean stopLoss) {
         String correlation = events.openAuthorizationCorrelation(returnTx.getId())
                 .orElseGet(() -> UUID.randomUUID().toString());
         events.append(new ActivityEventDraft(
@@ -274,7 +304,7 @@ public class TenderService {
                 outcome,
                 correlation,
                 "return:" + returnTx.getId() + ":decided:" + correlation,
-                authorizationEvidence(returnTx, result)));
+                authorizationEvidence(returnTx, result, stopLoss)));
     }
 
     private void recordAuthorizationRejection(RetailTransaction returnTx, String reason) {
@@ -298,10 +328,13 @@ public class TenderService {
                 ActivityEvidence.json(evidence)));
     }
 
-    private String authorizationEvidence(RetailTransaction returnTx, AuthorizationResult result) {
+    private String authorizationEvidence(RetailTransaction returnTx, AuthorizationResult result, boolean stopLoss) {
         Map<String, Object> evidence = new LinkedHashMap<>();
         if (result != null && result.decision() != null) {
             evidence.put("decision", result.decision().name());
+        }
+        if (stopLoss) {
+            evidence.put("enforcement", ExposureService.STOP_LOSS);
         }
         if (!returnTx.getTenderLines().isEmpty()) {
             evidence.put("tenderType", returnTx.getTenderLines().get(0).getType().name());
