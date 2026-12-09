@@ -21,7 +21,7 @@ Send `JSESSIONID` on later requests. A response may set a new `XSRF-TOKEN`; keep
 
 Cookie CSRF is enabled for the API. The repository uses the cookie value as the token (the request attribute name is cleared, so the header is not XOR-masked).
 
-On `POST`, `PUT`, `PATCH`, and `DELETE`, send header `X-XSRF-TOKEN` equal to the current `XSRF-TOKEN` cookie, and send that cookie. `GET` does not require the header. A `GET` that reaches the application sets `XSRF-TOKEN` when the cookie is absent. `GET /api/v1/transactions/{id}` for an existing completed sale is a reliable way to obtain one.
+On `POST`, `PUT`, `PATCH`, and `DELETE`, send header `X-XSRF-TOKEN` equal to the current `XSRF-TOKEN` cookie, and send that cookie. `GET` does not require the header. `GET /api/v1/auth/csrf` is public, returns `204`, and sets `XSRF-TOKEN` when the cookie is absent. An anonymous `401` does not leave the cookie in place. Sale lookup requires an employee and is not the bootstrap.
 
 CSRF is ignored for `/h2-console/**` only.
 
@@ -68,6 +68,12 @@ Access: public. CSRF required.
 | `401` | Caller already has an authenticated session, and the username or password is wrong | [Error JSON](errors.md#application-errors). Message: `Invalid username or password`. |
 | `400` | Caller already has an authenticated session, and username or password is missing or blank | Message: `Username and password are required`. |
 | `400` | Anonymous caller, username or password missing or blank | Empty `401`. See [Errors](errors.md). |
+
+## `GET /api/v1/auth/csrf`
+
+Sets `XSRF-TOKEN` when the cookie is absent. Success: `204` with an empty body.
+
+Access: public. CSRF not required. No employee is returned.
 
 ## `GET /api/v1/auth/me`
 

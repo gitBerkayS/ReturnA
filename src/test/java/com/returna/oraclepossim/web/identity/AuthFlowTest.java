@@ -6,6 +6,7 @@ import com.returna.oraclepossim.repository.identity.EmployeeRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
@@ -14,6 +15,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.servlet.http.Cookie;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -33,6 +38,35 @@ class AuthFlowTest {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @Test
+    @DirtiesContext(methodMode = DirtiesContext.MethodMode.BEFORE_METHOD)
+    void anAnonymousCsrfReadSetsTheCookieAndSaleLookupStaysPrivate() throws Exception {
+        // MockMvc csrf() swaps the shared filter onto a session repository. Start from the cookie repository.
+        MvcResult csrf = mockMvc.perform(get("/api/v1/auth/csrf"))
+                .andExpect(status().isNoContent())
+                .andReturn();
+        Cookie issued = csrf.getResponse().getCookie("XSRF-TOKEN");
+        assertNotNull(issued);
+        assertFalse(issued.isHttpOnly());
+        assertFalse(issued.getValue().isBlank());
+        String token = issued.getValue();
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"nobody\",\"password\":\"no\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .cookie(new Cookie("XSRF-TOKEN", token))
+                        .header("X-XSRF-TOKEN", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"nobody\",\"password\":\"no\"}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/transactions/1"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/auth/me"))
+                .andExpect(status().isUnauthorized());
+    }
 
     @Test
     void employeeCanLogInAndLogOutWithTheStoredPassword() throws Exception {

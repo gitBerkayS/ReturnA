@@ -4,6 +4,7 @@ import com.returna.oraclepossim.dto.identity.EmployeeResponse;
 import com.returna.oraclepossim.dto.identity.LoginRequest;
 import com.returna.oraclepossim.exception.RequestValidationException;
 import com.returna.oraclepossim.service.identity.CurrentEmployee;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -58,6 +60,17 @@ public class AuthController {
         SecurityContextHolder.setContext(context);
         securityContextRepository.saveContext(context, httpRequest, httpResponse);
         return me();
+    }
+
+    @GetMapping("/csrf")
+    public ResponseEntity<Void> csrf(HttpServletRequest request, HttpServletResponse response) {
+        if (request.getAttribute(CsrfToken.class.getName()) instanceof CsrfToken csrf) {
+            Cookie cookie = new Cookie("XSRF-TOKEN", csrf.getToken());
+            cookie.setPath("/");
+            cookie.setHttpOnly(false);
+            response.addCookie(cookie);
+        }
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/me")

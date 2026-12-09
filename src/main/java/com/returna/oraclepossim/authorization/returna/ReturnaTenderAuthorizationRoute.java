@@ -21,12 +21,16 @@ import java.util.Objects;
 public class ReturnaTenderAuthorizationRoute implements TenderAuthorizationRoute {
 
     public static final String NAME = "returna";
+    static final String TOKEN_HEADER = "X-Returna-Token";
 
     private final RestClient client;
+    private final String sharedSecret;
 
     public ReturnaTenderAuthorizationRoute(
             @Value("${possim.returna.base-url:http://localhost:8081}") String baseUrl,
-            @Value("${possim.returna.read-timeout:2s}") Duration readTimeout) {
+            @Value("${possim.returna.read-timeout:2s}") Duration readTimeout,
+            @Value("${possim.returna.shared-secret:}") String sharedSecret) {
+        this.sharedSecret = sharedSecret == null ? "" : sharedSecret;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(readTimeout);
         factory.setReadTimeout(readTimeout);
@@ -50,11 +54,16 @@ public class ReturnaTenderAuthorizationRoute implements TenderAuthorizationRoute
         if (context == null || context.returnId() == null || context.version() == null) {
             return hold("STALE_DECISION", "The return had no id or version to correlate with Returna.");
         }
+        if (sharedSecret.isBlank()) {
+            return hold("AGENT_UNAVAILABLE",
+                    "Returna did not return a usable decision. The refund is held for a manager.");
+        }
         ReturnaEvaluationResponse body;
         try {
             body = client.post()
                     .uri("/api/v1/evaluate")
                     .contentType(MediaType.APPLICATION_JSON)
+                    .header(TOKEN_HEADER, sharedSecret)
                     .body(context)
                     .retrieve()
                     .body(ReturnaEvaluationResponse.class);

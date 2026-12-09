@@ -2,7 +2,7 @@
 
 Sale lookup returns completed sales. Read a return with its return id under [Returns](returns.md).
 
-Anonymous callers receive `200` for a match. If the lookup fails, an anonymous caller receives an empty `401` instead of the status below. See [Errors](errors.md#anonymous-callers).
+An employee session or HTTP Basic is required. An anonymous caller receives an empty `401` and does not learn whether the sale exists. See [Errors](errors.md#anonymous-callers).
 
 Each sale line's `lineId` is the `originalSaleLineId` to send when [adding a return item](returns.md#post-apiv1returnsreturniditems).
 
@@ -56,7 +56,7 @@ Seeded receipt `100001` on an empty database:
 
 Searches completed sales by receipt number.
 
-Access: public. CSRF not required.
+Access: employee. CSRF not required.
 
 | Query | Type | Required | Rule |
 | --- | --- | --- | --- |
@@ -75,7 +75,7 @@ Success: `200` and an array of [sale objects](#sale-object). The array order is 
 
 Returns one completed sale.
 
-Access: public. CSRF not required.
+Access: employee. CSRF not required.
 
 | Path | Type | Description |
 | --- | --- | --- |

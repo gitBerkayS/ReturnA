@@ -42,7 +42,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {
         "possim.tender.authorization-route=returna",
         "possim.returna.base-url=http://127.0.0.1:9",
-        "possim.returna.read-timeout=500ms"
+        "possim.returna.read-timeout=500ms",
+        "possim.returna.shared-secret=returna-test-secret"
 })
 class ReturnaOutageTest {
 

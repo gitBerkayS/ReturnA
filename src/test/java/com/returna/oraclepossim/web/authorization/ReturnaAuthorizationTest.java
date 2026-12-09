@@ -58,6 +58,7 @@ class ReturnaAuthorizationTest {
     static void returna(DynamicPropertyRegistry registry) {
         registry.add("possim.returna.base-url", () -> "http://127.0.0.1:" + agentPort());
         registry.add("possim.tender.authorization-route", () -> "returna");
+        registry.add("possim.returna.shared-secret", () -> "returna-test-secret");
     }
 
     @AfterAll
@@ -336,6 +337,7 @@ class ReturnaAuthorizationTest {
             SpringApplication application = new SpringApplication(ReturnaAgentApplication.class);
             application.setDefaultProperties(Map.of(
                     "server.port", "0",
+                    "returna.shared-secret", "returna-test-secret",
                     "spring.config.name", "returna-agent-embedded",
                     "spring.main.banner-mode", "off",
                     "spring.main.log-startup-info", "false",
