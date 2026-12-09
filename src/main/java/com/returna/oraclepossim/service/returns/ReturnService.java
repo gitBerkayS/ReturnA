@@ -13,6 +13,7 @@ import com.returna.oraclepossim.exception.transaction.TransactionNotFoundExcepti
 import com.returna.oraclepossim.model.activity.ActivityEventType;
 import com.returna.oraclepossim.model.activity.ActivityOutcome;
 import com.returna.oraclepossim.model.identity.Employee;
+import com.returna.oraclepossim.model.identity.EmployeeRole;
 import com.returna.oraclepossim.model.transaction.ItemCondition;
 import com.returna.oraclepossim.model.transaction.RetailTransaction;
 import com.returna.oraclepossim.model.transaction.RetailTransactionLine;
@@ -29,8 +30,10 @@ import com.returna.oraclepossim.service.activity.ActivityEventRecorder;
 import com.returna.oraclepossim.service.activity.ActivityEvidence;
 import com.returna.oraclepossim.service.identity.CurrentEmployee;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -101,6 +104,21 @@ public class ReturnService {
     @Transactional(readOnly = true)
     public ReturnResponse get(Long returnId) {
         return mapper.toResponse(requireReturn(returnId));
+    }
+
+    @Transactional(readOnly = true)
+    public List<ReturnResponse> listHeld(String status) {
+        Employee employee = currentEmployee.require();
+        if (employee.getRole() != EmployeeRole.MANAGER) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "A manager must review held returns");
+        }
+        if (!TransactionStatus.PENDING_MANAGER.name().equals(status)) {
+            throw new RequestValidationException("Supported status filter is PENDING_MANAGER");
+        }
+        return transactions.findByTypeAndStatusOrderByIdAsc(TransactionType.RETURN, TransactionStatus.PENDING_MANAGER)
+                .stream()
+                .map(mapper::toResponse)
+                .toList();
     }
 
     @Transactional(readOnly = true)

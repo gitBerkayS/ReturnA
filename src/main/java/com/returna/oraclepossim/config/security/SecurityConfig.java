@@ -37,6 +37,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/transactions", "/api/v1/transactions/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/returns/*/manager-decisions").hasRole("MANAGER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/returns").hasRole("MANAGER")
                         .anyRequest().authenticated())
                 .httpBasic(Customizer.withDefaults())
                 .build();

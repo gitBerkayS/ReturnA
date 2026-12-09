@@ -5,6 +5,8 @@ import com.returna.oraclepossim.authorization.ReturnLineContext;
 import com.returna.oraclepossim.dto.returns.ReturnItemResponse;
 import com.returna.oraclepossim.dto.returns.ReturnResponse;
 import com.returna.oraclepossim.dto.returns.TenderResponse;
+import com.returna.oraclepossim.dto.review.ManagerReviewResponse;
+import com.returna.oraclepossim.repository.review.ManagerReviewRepository;
 import com.returna.oraclepossim.model.transaction.RetailTransaction;
 import com.returna.oraclepossim.model.transaction.RetailTransactionLine;
 import com.returna.oraclepossim.model.transaction.TenderLine;
@@ -20,10 +22,13 @@ import java.util.List;
 public class ReturnMapper {
 
     private final String currency;
+    private final ManagerReviewRepository reviews;
     private final EnforcementMapper enforcement;
 
-    public ReturnMapper(@Value("${possim.currency:CAD}") String currency, EnforcementMapper enforcement) {
+    public ReturnMapper(@Value("${possim.currency:CAD}") String currency, ManagerReviewRepository reviews,
+                        EnforcementMapper enforcement) {
         this.currency = currency;
+        this.reviews = reviews;
         this.enforcement = enforcement;
     }
 
@@ -71,7 +76,21 @@ public class ReturnMapper {
                 currency,
                 items,
                 tender,
+                managerReview(returnTx.getId()),
                 enforcement.find(returnTx.getId()));
+    }
+
+    private ManagerReviewResponse managerReview(Long returnId) {
+        if (returnId == null) {
+            return null;
+        }
+        return reviews.findByReturnTransactionId(returnId)
+                .map(found -> new ManagerReviewResponse(
+                        found.getManager().getUsername(),
+                        found.getDecision(),
+                        found.getNote(),
+                        found.getDecidedAt()))
+                .orElse(null);
     }
 
     public ReturnAuthorizationContext toContext(RetailTransaction returnTx, BigDecimal refundTotal) {

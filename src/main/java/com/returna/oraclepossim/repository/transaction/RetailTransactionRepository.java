@@ -32,6 +32,8 @@ public interface RetailTransactionRepository extends JpaRepository<RetailTransac
 
     List<RetailTransaction> findByTypeAndStatus(TransactionType type, TransactionStatus status);
 
+    List<RetailTransaction> findByTypeAndStatusOrderByIdAsc(TransactionType type, TransactionStatus status);
+
     List<RetailTransaction> findByOriginalTransactionId(Long originalTransactionId);
 
     List<RetailTransaction> findByEmployeeId(Long employeeId);

@@ -3,8 +3,10 @@ package com.returna.oraclepossim.controller.returns;
 import com.returna.oraclepossim.dto.returns.CreateReturnRequest;
 import com.returna.oraclepossim.dto.returns.ReturnResponse;
 import com.returna.oraclepossim.dto.returns.SelectTenderRequest;
+import com.returna.oraclepossim.dto.review.ManagerDecisionRequest;
 import com.returna.oraclepossim.service.returns.ReturnService;
 import com.returna.oraclepossim.service.returns.TenderService;
+import com.returna.oraclepossim.service.review.ManagerReviewService;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,16 +20,21 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/v1/returns")
 public class ReturnController {
 
     private final ReturnService returnService;
     private final TenderService tenderService;
+    private final ManagerReviewService managerReviewService;
 
-    public ReturnController(ReturnService returnService, TenderService tenderService) {
+    public ReturnController(ReturnService returnService, TenderService tenderService,
+                            ManagerReviewService managerReviewService) {
         this.returnService = returnService;
         this.tenderService = tenderService;
+        this.managerReviewService = managerReviewService;
     }
 
     @PostMapping
@@ -36,8 +43,8 @@ public class ReturnController {
     }
 
     @GetMapping
-    public ResponseEntity<Void> list(@RequestParam(name = "status", required = false) String status) {
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    public List<ReturnResponse> list(@RequestParam(name = "status", required = false) String status) {
+        return returnService.listHeld(status);
     }
 
     @GetMapping("/{returnId}")
@@ -66,8 +73,8 @@ public class ReturnController {
     }
 
     @PostMapping("/{returnId}/manager-decisions")
-    public ResponseEntity<Void> managerDecision(@PathVariable Long returnId) {
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    public ReturnResponse managerDecision(@PathVariable Long returnId, @RequestBody ManagerDecisionRequest request) {
+        return managerReviewService.decide(returnId, request);
     }
 
     @PostMapping("/evaluate")
