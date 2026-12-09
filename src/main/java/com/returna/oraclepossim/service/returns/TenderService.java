@@ -1,5 +1,6 @@
 package com.returna.oraclepossim.service.returns;
 
+import com.returna.oraclepossim.authorization.AssessmentPayload;
 import com.returna.oraclepossim.authorization.AuthorizationResult;
 import com.returna.oraclepossim.authorization.ReturnAuthorizationContext;
 import com.returna.oraclepossim.authorization.TenderAuthorizationRouter;
@@ -10,7 +11,6 @@ import com.returna.oraclepossim.exception.RequestValidationException;
 import com.returna.oraclepossim.exception.exposure.FinancialHoldException;
 import com.returna.oraclepossim.exception.returns.ReturnCompletionException;
 import com.returna.oraclepossim.exception.returns.ReturnNotEditableException;
-import com.returna.oraclepossim.exception.returns.ReturnNotFoundException;
 import com.returna.oraclepossim.model.activity.ActivityEventType;
 import com.returna.oraclepossim.model.activity.ActivityOutcome;
 import com.returna.oraclepossim.model.identity.Employee;
@@ -18,25 +18,22 @@ import com.returna.oraclepossim.model.transaction.RetailTransaction;
 import com.returna.oraclepossim.model.transaction.TenderLine;
 import com.returna.oraclepossim.model.transaction.TenderType;
 import com.returna.oraclepossim.model.transaction.TransactionStatus;
-import com.returna.oraclepossim.model.transaction.TransactionType;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
-import com.returna.oraclepossim.repository.transaction.TenderLineRepository;
 import com.returna.oraclepossim.service.activity.ActivityEventDraft;
+import com.returna.oraclepossim.service.activity.ActivityEventRecorder;
+import com.returna.oraclepossim.service.activity.ActivityEvidence;
 import com.returna.oraclepossim.service.exposure.EnforcementMapper;
 import com.returna.oraclepossim.service.exposure.ExposureProjection;
 import com.returna.oraclepossim.service.exposure.ExposureService;
 import com.returna.oraclepossim.service.exposure.FinancialLockOrder;
-import com.returna.oraclepossim.service.activity.ActivityEventRecorder;
-import com.returna.oraclepossim.service.activity.ActivityEvidence;
 import com.returna.oraclepossim.service.identity.CurrentEmployee;
-
+import com.returna.oraclepossim.service.risk.RiskAssessmentStore;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,28 +43,27 @@ import java.util.UUID;
 public class TenderService {
 
     private final RetailTransactionRepository transactions;
-    private final TenderLineRepository tenders;
     private final ReturnService returns;
     private final CurrentEmployee currentEmployee;
     private final ReturnMapper mapper;
     private final TenderAuthorizationRouter authorization;
+    private final RiskAssessmentStore assessments;
     private final ActivityEventRecorder events;
     private final FinancialLockOrder locks;
     private final ExposureService exposure;
     private final EnforcementMapper enforcement;
     private final TransactionTemplate transactionsTemplate;
 
-    public TenderService(RetailTransactionRepository transactions, TenderLineRepository tenders,
-                         ReturnService returns, CurrentEmployee currentEmployee, ReturnMapper mapper,
-                         TenderAuthorizationRouter authorization, ActivityEventRecorder events,
-                         FinancialLockOrder locks, ExposureService exposure, EnforcementMapper enforcement,
-                         PlatformTransactionManager transactionManager) {
+    public TenderService(RetailTransactionRepository transactions, ReturnService returns, CurrentEmployee currentEmployee,
+                         ReturnMapper mapper, TenderAuthorizationRouter authorization, RiskAssessmentStore assessments,
+                         ActivityEventRecorder events, FinancialLockOrder locks, ExposureService exposure,
+                         EnforcementMapper enforcement, PlatformTransactionManager transactionManager) {
         this.transactions = transactions;
-        this.tenders = tenders;
         this.returns = returns;
         this.currentEmployee = currentEmployee;
         this.mapper = mapper;
         this.authorization = authorization;
+        this.assessments = assessments;
         this.events = events;
         this.locks = locks;
         this.exposure = exposure;
@@ -227,12 +223,14 @@ public class TenderService {
             default -> throw new ReturnCompletionException("Unsupported authorization decision");
         }
         transactions.saveAndFlush(returnTx);
+        assessments.save(returnTx, result);
         recordAuthorizationDecision(returnTx, total, outcome, result, stopLoss);
         return ApplyResult.ok(mapper.toResponse(returnTx));
     }
 
     /**
      * A route denial is not converted into a hold. Stop-loss only tightens an approval or a review.
+     * The behavioural assessment is stored unchanged by the caller.
      */
     private boolean holdForStopLoss(RetailTransaction returnTx) {
         ExposureProjection projection = exposure.project(returnTx);
@@ -260,20 +258,6 @@ public class TenderService {
         if (returnTx.getStatus() == TransactionStatus.CANCELLED) {
             throw new ReturnCompletionException("A cancelled return cannot be completed");
         }
-    }
-
-    private RetailTransaction lockReturn(Long returnId) {
-        RetailTransaction returnTx = requireReturn(returnId);
-        if (returnTx.getOriginalTransaction() == null) {
-            throw new ReturnCompletionException("Return is not linked to an original sale");
-        }
-        Long originalId = returnTx.getOriginalTransaction().getId();
-        transactions.lockById(originalId).orElseThrow(() -> new ReturnNotFoundException(returnId));
-        returnTx = transactions.lockById(returnId).orElseThrow(() -> new ReturnNotFoundException(returnId));
-        if (returnTx.getType() != TransactionType.RETURN) {
-            throw new ReturnNotFoundException(returnId);
-        }
-        return returnTx;
     }
 
     private void beginAuthorization(RetailTransaction returnTx, BigDecimal total, boolean startingAttempt) {
@@ -340,6 +324,19 @@ public class TenderService {
             evidence.put("tenderType", returnTx.getTenderLines().get(0).getType().name());
         }
         evidence.put("route", authorization.selectedRoute());
+        if (result != null && result.assessment() != null) {
+            AssessmentPayload assessment = result.assessment();
+            evidence.put("policyVersion", assessment.policyVersion() == null ? "unscored" : assessment.policyVersion());
+            if (assessment.reasons() != null) {
+                List<String> codes = assessment.reasons().stream()
+                        .filter(reason -> reason != null && reason.code() != null && !reason.code().isBlank())
+                        .map(reason -> reason.code().trim())
+                        .toList();
+                if (!codes.isEmpty()) {
+                    evidence.put("reasonCodes", codes);
+                }
+            }
+        }
         return ActivityEvidence.json(evidence);
     }
 
@@ -351,6 +348,19 @@ public class TenderService {
         }
     }
 
+    private void replaceTender(RetailTransaction returnTx, TenderType tenderType, BigDecimal total) {
+        if (!returnTx.getTenderLines().isEmpty()) {
+            TenderLine tender = returnTx.getTenderLines().get(0);
+            tender.setType(tenderType);
+            tender.setAmount(total);
+            while (returnTx.getTenderLines().size() > 1) {
+                returnTx.getTenderLines().remove(returnTx.getTenderLines().size() - 1);
+            }
+            return;
+        }
+        returnTx.addTenderLine(new TenderLine(tenderType, total));
+    }
+
     private record ApplyResult(ReturnResponse response, String message) {
         static ApplyResult ok(ReturnResponse response) {
             return new ApplyResult(response, null);
@@ -359,33 +369,6 @@ public class TenderService {
         static ApplyResult rejected(String message) {
             return new ApplyResult(null, message);
         }
-    }
-
-    private void replaceTender(RetailTransaction returnTx, TenderType tenderType, BigDecimal total) {
-        if (!returnTx.getTenderLines().isEmpty()) {
-            TenderLine tender = returnTx.getTenderLines().get(0);
-            tender.setType(tenderType);
-            tender.setAmount(total);
-            List<TenderLine> extras = new ArrayList<>(returnTx.getTenderLines()).subList(1, returnTx.getTenderLines().size());
-            for (TenderLine extra : new ArrayList<>(extras)) {
-                returnTx.getTenderLines().remove(extra);
-                tenders.delete(extra);
-            }
-            return;
-        }
-        TenderLine tender = new TenderLine(tenderType, total);
-        tender.setTransaction(returnTx);
-        tenders.save(tender);
-        returnTx.getTenderLines().add(tender);
-    }
-
-    private RetailTransaction requireReturn(Long returnId) {
-        RetailTransaction returnTx = transactions.findById(returnId)
-                .orElseThrow(() -> new ReturnNotFoundException(returnId));
-        if (returnTx.getType() != TransactionType.RETURN) {
-            throw new ReturnNotFoundException(returnId);
-        }
-        return returnTx;
     }
 
     private static final class MissingAuthorizationDecisionException extends ReturnCompletionException {

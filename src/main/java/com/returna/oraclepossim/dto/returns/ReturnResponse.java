@@ -2,6 +2,7 @@ package com.returna.oraclepossim.dto.returns;
 
 import com.returna.oraclepossim.dto.exposure.EnforcementResponse;
 import com.returna.oraclepossim.dto.review.ManagerReviewResponse;
+import com.returna.oraclepossim.dto.risk.AssessmentResponse;
 import com.returna.oraclepossim.model.transaction.TransactionStatus;
 import com.returna.oraclepossim.model.transaction.TransactionType;
 
@@ -17,6 +18,7 @@ public record ReturnResponse(
         String currency,
         List<ReturnItemResponse> items,
         TenderResponse tender,
+        AssessmentResponse assessment,
         ManagerReviewResponse managerReview,
         EnforcementResponse enforcement
 ) {

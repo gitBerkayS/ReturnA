@@ -2,7 +2,6 @@ package com.returna.oraclepossim.model.transaction;
 
 import com.returna.oraclepossim.model.identity.Customer;
 import com.returna.oraclepossim.model.identity.Employee;
-
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -18,6 +17,7 @@ import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
+
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -60,6 +60,9 @@ public class RetailTransaction {
     @Column(nullable = false)
     private LocalDate businessDate;
 
+    @Column(nullable = false)
+    private Instant occurredAt;
+
     /** Set when the refund settles. Null on historical completions; exposure does not invent one. */
     private Instant settledAt;
 
@@ -91,6 +94,7 @@ public class RetailTransaction {
         this.storeId = storeId;
         this.registerId = registerId;
         this.businessDate = businessDate;
+        this.occurredAt = Instant.now();
         this.employee = employee;
     }
 
@@ -158,6 +162,14 @@ public class RetailTransaction {
 
     public void setBusinessDate(LocalDate businessDate) {
         this.businessDate = businessDate;
+    }
+
+    public Instant getOccurredAt() {
+        return occurredAt;
+    }
+
+    public void setOccurredAt(Instant occurredAt) {
+        this.occurredAt = occurredAt;
     }
 
     public Instant getSettledAt() {

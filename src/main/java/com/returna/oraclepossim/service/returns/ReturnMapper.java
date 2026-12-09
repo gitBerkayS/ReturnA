@@ -6,12 +6,16 @@ import com.returna.oraclepossim.dto.returns.ReturnItemResponse;
 import com.returna.oraclepossim.dto.returns.ReturnResponse;
 import com.returna.oraclepossim.dto.returns.TenderResponse;
 import com.returna.oraclepossim.dto.review.ManagerReviewResponse;
-import com.returna.oraclepossim.repository.review.ManagerReviewRepository;
+import com.returna.oraclepossim.dto.risk.AssessmentResponse;
+import com.returna.oraclepossim.dto.risk.ReasonResponse;
+import com.returna.oraclepossim.model.catalog.ReturnRiskCategory;
 import com.returna.oraclepossim.model.transaction.RetailTransaction;
 import com.returna.oraclepossim.model.transaction.RetailTransactionLine;
 import com.returna.oraclepossim.model.transaction.TenderLine;
+import com.returna.oraclepossim.repository.review.ManagerReviewRepository;
+import com.returna.oraclepossim.repository.risk.RiskAssessmentRepository;
 import com.returna.oraclepossim.service.exposure.EnforcementMapper;
-
+import com.returna.oraclepossim.service.risk.ReturnHistoryAssembler;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -22,12 +26,17 @@ import java.util.List;
 public class ReturnMapper {
 
     private final String currency;
+    private final ReturnHistoryAssembler history;
+    private final RiskAssessmentRepository assessments;
     private final ManagerReviewRepository reviews;
     private final EnforcementMapper enforcement;
 
-    public ReturnMapper(@Value("${possim.currency:CAD}") String currency, ManagerReviewRepository reviews,
+    public ReturnMapper(@Value("${possim.currency:CAD}") String currency, ReturnHistoryAssembler history,
+                        RiskAssessmentRepository assessments, ManagerReviewRepository reviews,
                         EnforcementMapper enforcement) {
         this.currency = currency;
+        this.history = history;
+        this.assessments = assessments;
         this.reviews = reviews;
         this.enforcement = enforcement;
     }
@@ -76,11 +85,65 @@ public class ReturnMapper {
                 currency,
                 items,
                 tender,
-                managerReview(returnTx.getId()),
+                assessment(returnTx.getId()),
+                review(returnTx.getId()),
                 enforcement.find(returnTx.getId()));
     }
 
-    private ManagerReviewResponse managerReview(Long returnId) {
+    public ReturnAuthorizationContext toContext(RetailTransaction returnTx, BigDecimal refundTotal) {
+        String tenderType = returnTx.getTenderLines().isEmpty()
+                ? null
+                : returnTx.getTenderLines().get(0).getType().name();
+        List<ReturnLineContext> lines = returnTx.getLines().stream().map(line -> {
+            BigDecimal unitPrice = RefundCalculator.unitPrice(line);
+            RetailTransactionLine original = line.getOriginalSaleLine();
+            ReturnRiskCategory category = line.getProduct().getReturnRiskCategory();
+            return new ReturnLineContext(
+                    line.getId(),
+                    original == null ? null : original.getId(),
+                    line.getProduct().getSku(),
+                    line.getQuantity(),
+                    RefundCalculator.money(unitPrice),
+                    RefundCalculator.money(line.getProduct().getCurrentPrice()),
+                    RefundCalculator.lineAmount(line.getQuantity(), unitPrice),
+                    line.getReason(),
+                    line.getCondition(),
+                    category == null ? ReturnRiskCategory.NORMAL.name() : category.name());
+        }).toList();
+        RetailTransaction sale = returnTx.getOriginalTransaction();
+        return new ReturnAuthorizationContext(
+                returnTx.getId(),
+                returnTx.getVersion(),
+                sale == null ? null : sale.getId(),
+                sale == null ? null : sale.getOccurredAt(),
+                returnTx.getOccurredAt(),
+                returnTx.getCustomer() == null ? null : returnTx.getCustomer().getId(),
+                returnTx.getStoreId(),
+                returnTx.getEmployee().getUsername(),
+                RefundCalculator.money(refundTotal),
+                currency,
+                tenderType,
+                lines,
+                history.snapshot(returnTx));
+    }
+
+    private AssessmentResponse assessment(Long returnId) {
+        if (returnId == null) {
+            return null;
+        }
+        return assessments.findByReturnTransactionId(returnId)
+                .map(found -> new AssessmentResponse(
+                        found.getScore(),
+                        found.getLevel(),
+                        found.getDecision(),
+                        found.getPolicyVersion(),
+                        found.getReasons().stream()
+                                .map(reason -> new ReasonResponse(reason.getCode(), reason.getPoints(), reason.getDetail()))
+                                .toList()))
+                .orElse(null);
+    }
+
+    private ManagerReviewResponse review(Long returnId) {
         if (returnId == null) {
             return null;
         }
@@ -91,33 +154,5 @@ public class ReturnMapper {
                         found.getNote(),
                         found.getDecidedAt()))
                 .orElse(null);
-    }
-
-    public ReturnAuthorizationContext toContext(RetailTransaction returnTx, BigDecimal refundTotal) {
-        String tenderType = returnTx.getTenderLines().isEmpty()
-                ? null
-                : returnTx.getTenderLines().get(0).getType().name();
-        List<ReturnLineContext> lines = returnTx.getLines().stream().map(line -> {
-            BigDecimal unitPrice = RefundCalculator.unitPrice(line);
-            RetailTransactionLine original = line.getOriginalSaleLine();
-            return new ReturnLineContext(
-                    line.getId(),
-                    original == null ? null : original.getId(),
-                    line.getProduct().getSku(),
-                    line.getQuantity(),
-                    RefundCalculator.money(unitPrice),
-                    RefundCalculator.lineAmount(line.getQuantity(), unitPrice),
-                    line.getReason(),
-                    line.getCondition());
-        }).toList();
-        return new ReturnAuthorizationContext(
-                returnTx.getId(),
-                returnTx.getVersion(),
-                returnTx.getOriginalTransaction() == null ? null : returnTx.getOriginalTransaction().getId(),
-                returnTx.getEmployee().getUsername(),
-                RefundCalculator.money(refundTotal),
-                currency,
-                tenderType,
-                lines);
     }
 }

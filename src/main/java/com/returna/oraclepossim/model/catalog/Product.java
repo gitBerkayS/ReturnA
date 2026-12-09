@@ -2,10 +2,13 @@ package com.returna.oraclepossim.model.catalog;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+
 import java.math.BigDecimal;
 
 @Entity
@@ -24,6 +27,10 @@ public class Product {
 
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal currentPrice;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    private ReturnRiskCategory returnRiskCategory = ReturnRiskCategory.NORMAL;
 
     protected Product() {
     }
@@ -60,5 +67,13 @@ public class Product {
 
     public void setCurrentPrice(BigDecimal currentPrice) {
         this.currentPrice = currentPrice;
+    }
+
+    public ReturnRiskCategory getReturnRiskCategory() {
+        return returnRiskCategory;
+    }
+
+    public void setReturnRiskCategory(ReturnRiskCategory returnRiskCategory) {
+        this.returnRiskCategory = returnRiskCategory == null ? ReturnRiskCategory.NORMAL : returnRiskCategory;
     }
 }

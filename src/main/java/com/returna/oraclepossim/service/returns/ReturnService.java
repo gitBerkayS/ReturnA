@@ -18,25 +18,22 @@ import com.returna.oraclepossim.model.transaction.ItemCondition;
 import com.returna.oraclepossim.model.transaction.RetailTransaction;
 import com.returna.oraclepossim.model.transaction.RetailTransactionLine;
 import com.returna.oraclepossim.model.transaction.ReturnReason;
-import com.returna.oraclepossim.model.transaction.TenderLine;
 import com.returna.oraclepossim.model.transaction.TransactionStatus;
 import com.returna.oraclepossim.model.transaction.TransactionType;
 import com.returna.oraclepossim.repository.exposure.ExposureReservationRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionLineRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
-import com.returna.oraclepossim.repository.transaction.TenderLineRepository;
 import com.returna.oraclepossim.service.activity.ActivityEventDraft;
 import com.returna.oraclepossim.service.activity.ActivityEventRecorder;
 import com.returna.oraclepossim.service.activity.ActivityEvidence;
 import com.returna.oraclepossim.service.identity.CurrentEmployee;
-
+import jakarta.persistence.EntityManager;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,22 +44,22 @@ public class ReturnService {
 
     private final RetailTransactionRepository transactions;
     private final RetailTransactionLineRepository lines;
-    private final TenderLineRepository tenders;
     private final ExposureReservationRepository reservations;
     private final CurrentEmployee currentEmployee;
     private final ReturnMapper mapper;
     private final ActivityEventRecorder events;
+    private final EntityManager entityManager;
 
     public ReturnService(RetailTransactionRepository transactions, RetailTransactionLineRepository lines,
-                         TenderLineRepository tenders, ExposureReservationRepository reservations,
-                         CurrentEmployee currentEmployee, ReturnMapper mapper, ActivityEventRecorder events) {
+                         ExposureReservationRepository reservations, CurrentEmployee currentEmployee,
+                         ReturnMapper mapper, ActivityEventRecorder events, EntityManager entityManager) {
         this.transactions = transactions;
         this.lines = lines;
-        this.tenders = tenders;
         this.reservations = reservations;
         this.currentEmployee = currentEmployee;
         this.mapper = mapper;
         this.events = events;
+        this.entityManager = entityManager;
     }
 
     @Transactional
@@ -128,8 +125,7 @@ public class ReturnService {
 
     @Transactional
     public ReturnItemResponse addItem(Long returnId, AddReturnItemRequest request) {
-        RetailTransaction returnTx = requireEditableReturn(returnId);
-        lockOriginalSale(returnTx);
+        RetailTransaction returnTx = lockEditableReturn(returnId);
         rejectClientPrice(request == null ? null : request.actualUnitPrice(), request == null ? null : request.refundTotal());
         if (request == null || request.originalSaleLineId() == null) {
             throw new RequestValidationException("Original sale line id is required");
@@ -142,7 +138,7 @@ public class ReturnService {
                 .orElseThrow(() -> new RequestValidationException(
                         "Sale line " + request.originalSaleLineId() + " was not found"));
         requireLineOnOriginalSale(original, returnTx);
-        if (alreadySelected(returnTx, original.getId(), null)) {
+        if (alreadySelected(returnTx, original.getId())) {
             throw new ReturnNotEditableException("This purchased item is already selected on the return");
         }
         BigDecimal remaining = remainingQuantity(original, returnTx.getId(), null);
@@ -168,8 +164,7 @@ public class ReturnService {
 
     @Transactional
     public ReturnItemResponse updateItem(Long returnId, Long returnItemId, UpdateReturnItemRequest request) {
-        RetailTransaction returnTx = requireEditableReturn(returnId);
-        lockOriginalSale(returnTx);
+        RetailTransaction returnTx = lockEditableReturn(returnId);
         rejectClientPrice(request == null ? null : request.actualUnitPrice(), request == null ? null : request.refundTotal());
         if (request == null || (request.quantity() == null && blank(request.reasonCode()) && blank(request.condition()))) {
             throw new RequestValidationException("Provide a quantity, reason, or condition to update");
@@ -215,8 +210,7 @@ public class ReturnService {
 
     @Transactional
     public void deleteItem(Long returnId, Long returnItemId) {
-        RetailTransaction returnTx = requireEditableReturn(returnId);
-        lockOriginalSale(returnTx);
+        RetailTransaction returnTx = lockEditableReturn(returnId);
         RetailTransactionLine item = lines.findByIdAndTransactionId(returnItemId, returnId)
                 .orElseThrow(() -> new RequestValidationException("Return item " + returnItemId + " was not found"));
         returnTx.getLines().remove(item);
@@ -258,9 +252,21 @@ public class ReturnService {
         return returnTx;
     }
 
-    private RetailTransaction requireEditableReturn(Long returnId) {
+    /**
+     * Sale, then the return. That matches the tail of the settlement lock order and does not
+     * take the customer or employee lock. The return is refreshed because the unlocked read
+     * may already be in this persistence context.
+     */
+    private RetailTransaction lockEditableReturn(Long returnId) {
         currentEmployee.require();
-        RetailTransaction returnTx = requireReturn(returnId);
+        RetailTransaction preview = requireReturn(returnId);
+        lockOriginalSale(preview);
+        RetailTransaction returnTx = transactions.findLockedById(returnId)
+                .orElseThrow(() -> new ReturnNotFoundException(returnId));
+        entityManager.refresh(returnTx);
+        if (returnTx.getType() != TransactionType.RETURN) {
+            throw new ReturnNotFoundException(returnId);
+        }
         if (!ReturnStatePolicy.canEditItems(returnTx.getStatus())) {
             throw new ReturnNotEditableException("Return " + returnId + " can no longer be changed");
         }
@@ -272,7 +278,7 @@ public class ReturnService {
             throw new SaleNotReturnableException("Return is not linked to an original sale");
         }
         Long originalId = returnTx.getOriginalTransaction().getId();
-        transactions.lockById(originalId)
+        transactions.findLockedById(originalId)
                 .orElseThrow(() -> new TransactionNotFoundException(originalId));
     }
 
@@ -299,12 +305,7 @@ public class ReturnService {
     }
 
     private void clearTenders(RetailTransaction returnTx) {
-        if (returnTx.getTenderLines().isEmpty()) {
-            return;
-        }
-        List<TenderLine> existing = new ArrayList<>(returnTx.getTenderLines());
         returnTx.getTenderLines().clear();
-        tenders.deleteAll(existing);
     }
 
     private BigDecimal remainingQuantity(RetailTransactionLine original, Long currentReturnId, Long excludeLineId) {
@@ -321,9 +322,8 @@ public class ReturnService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
-    private boolean alreadySelected(RetailTransaction returnTx, Long originalSaleLineId, Long excludeLineId) {
+    private boolean alreadySelected(RetailTransaction returnTx, Long originalSaleLineId) {
         return returnTx.getLines().stream()
-                .filter(line -> excludeLineId == null || !excludeLineId.equals(line.getId()))
                 .anyMatch(line -> line.getOriginalSaleLine() != null
                         && originalSaleLineId.equals(line.getOriginalSaleLine().getId()));
     }

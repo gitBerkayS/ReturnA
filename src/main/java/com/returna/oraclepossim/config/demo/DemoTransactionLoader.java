@@ -1,6 +1,7 @@
 package com.returna.oraclepossim.config.demo;
 
 import com.returna.oraclepossim.model.catalog.Product;
+import com.returna.oraclepossim.model.catalog.ReturnRiskCategory;
 import com.returna.oraclepossim.model.identity.Customer;
 import com.returna.oraclepossim.model.identity.Employee;
 import com.returna.oraclepossim.model.identity.EmployeeRole;
@@ -14,7 +15,6 @@ import com.returna.oraclepossim.repository.catalog.ProductRepository;
 import com.returna.oraclepossim.repository.identity.CustomerRepository;
 import com.returna.oraclepossim.repository.identity.EmployeeRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
-
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
@@ -23,6 +23,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 
 @Component
 @Profile("dev")
@@ -52,10 +53,10 @@ public class DemoTransactionLoader implements ApplicationRunner {
         employee("manager", EmployeeRole.MANAGER);
         Customer ada = customer("Ada Lovelace", "ada@example.com", "555-0100");
         Customer grace = customer("Grace Hopper", "grace@example.com", "555-0101");
-        Product headphones = product("SONY-001", "Sony Headphones", "349.99");
-        Product shoes = product("NIKE-002", "Running Shoes", "89.99");
-        Product bottle = product("BOTTLE-003", "Water Bottle", "12.50");
-        Product jacket = product("JACKET-004", "Winter Jacket", "349.99");
+        Product headphones = product("SONY-001", "Sony Headphones", "349.99", ReturnRiskCategory.HIGH);
+        Product shoes = product("NIKE-002", "Running Shoes", "89.99", ReturnRiskCategory.NORMAL);
+        Product bottle = product("BOTTLE-003", "Water Bottle", "12.50", ReturnRiskCategory.NORMAL);
+        Product jacket = product("JACKET-004", "Winter Jacket", "349.99", ReturnRiskCategory.HIGH);
         LocalDate businessDate = LocalDate.of(2026, 10, 27);
 
         sale("100001", "001", "02", businessDate, cashier, ada, TenderType.CASH,
@@ -82,6 +83,7 @@ public class DemoTransactionLoader implements ApplicationRunner {
                 employee);
         sale.setReceiptNumber(receiptNumber);
         sale.setCustomer(customer);
+        sale.setOccurredAt(businessDate.atTime(12, 0).atOffset(ZoneOffset.UTC).toInstant());
         BigDecimal tenderAmount = BigDecimal.ZERO;
         for (RetailTransactionLine saleLine : saleLines) {
             sale.addLine(saleLine);
@@ -104,12 +106,17 @@ public class DemoTransactionLoader implements ApplicationRunner {
         return customers.findByEmail(email).orElseGet(() -> customers.save(new Customer(name, email, phone)));
     }
 
-    private Product product(String sku, String description, String currentPrice) {
+    private Product product(String sku, String description, String currentPrice, ReturnRiskCategory category) {
         return products.findBySku(sku).map(existing -> {
             existing.setDescription(description);
             existing.setCurrentPrice(new BigDecimal(currentPrice));
+            existing.setReturnRiskCategory(category);
             return products.save(existing);
-        }).orElseGet(() -> products.save(new Product(sku, description, new BigDecimal(currentPrice))));
+        }).orElseGet(() -> {
+            Product created = new Product(sku, description, new BigDecimal(currentPrice));
+            created.setReturnRiskCategory(category);
+            return products.save(created);
+        });
     }
 
     private static RetailTransactionLine line(Product product, String quantity, String actualUnitPrice) {
