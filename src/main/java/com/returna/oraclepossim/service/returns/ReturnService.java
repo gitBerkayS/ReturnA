@@ -20,7 +20,6 @@ import com.returna.oraclepossim.model.transaction.RetailTransactionLine;
 import com.returna.oraclepossim.model.transaction.ReturnReason;
 import com.returna.oraclepossim.model.transaction.TransactionStatus;
 import com.returna.oraclepossim.model.transaction.TransactionType;
-import com.returna.oraclepossim.repository.exposure.ExposureReservationRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionLineRepository;
 import com.returna.oraclepossim.repository.transaction.RetailTransactionRepository;
 import com.returna.oraclepossim.service.activity.ActivityEventDraft;
@@ -47,7 +46,7 @@ public class ReturnService {
 
     private final RetailTransactionRepository transactions;
     private final RetailTransactionLineRepository lines;
-    private final ExposureReservationRepository reservations;
+    private final ReturnableQuantity quantities;
     private final CurrentEmployee currentEmployee;
     private final ReturnMapper mapper;
     private final ActivityEventRecorder events;
@@ -57,12 +56,12 @@ public class ReturnService {
     private final RestrictionGuard restrictions;
 
     public ReturnService(RetailTransactionRepository transactions, RetailTransactionLineRepository lines,
-                         ExposureReservationRepository reservations, CurrentEmployee currentEmployee,
+                         ReturnableQuantity quantities, CurrentEmployee currentEmployee,
                          ReturnMapper mapper, ActivityEventRecorder events, EntityManager entityManager,
                          FinancialLockOrder locks, RestrictionPolicy restrictionPolicy, RestrictionGuard restrictions) {
         this.transactions = transactions;
         this.lines = lines;
-        this.reservations = reservations;
+        this.quantities = quantities;
         this.currentEmployee = currentEmployee;
         this.mapper = mapper;
         this.events = events;
@@ -330,17 +329,7 @@ public class ReturnService {
     }
 
     private BigDecimal remainingQuantity(RetailTransactionLine original, Long currentReturnId, Long excludeLineId) {
-        BigDecimal consumed = lines.sumAppliedQuantity(original.getId(), currentReturnId, excludeLineId);
-        if (currentReturnId != null) {
-            consumed = consumed.add(reservedQuantity(original.getId(), currentReturnId));
-        }
-        return original.getQuantity().subtract(consumed);
-    }
-
-    /** Other returns with a RESERVED exposure claim. This return's own lines are already in the applied sum. */
-    private BigDecimal reservedQuantity(Long saleLineId, Long currentReturnId) {
-        return reservations.findReservedQuantities(saleLineId, currentReturnId).stream()
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return quantities.remaining(original, currentReturnId, excludeLineId);
     }
 
     private boolean alreadySelected(RetailTransaction returnTx, Long originalSaleLineId) {

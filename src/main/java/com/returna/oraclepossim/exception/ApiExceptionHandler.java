@@ -3,6 +3,7 @@ package com.returna.oraclepossim.exception;
 import com.returna.oraclepossim.dto.exposure.StopLossConflictResponse;
 import com.returna.oraclepossim.dto.restriction.ScopeRestrictedResponse;
 import com.returna.oraclepossim.exception.decision.OperationalDecisionException;
+import com.returna.oraclepossim.exception.identity.CustomerNotFoundException;
 import com.returna.oraclepossim.exception.exposure.FinancialHoldException;
 import com.returna.oraclepossim.exception.restriction.ScopeRestrictedException;
 import com.returna.oraclepossim.exception.returns.AuthorizationRouteException;
@@ -45,6 +46,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(RequestValidationException.class)
     public ResponseEntity<Map<String, Object>> invalid(RequestValidationException ex, HttpServletRequest request) {
         return error(HttpStatus.BAD_REQUEST, ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(CustomerNotFoundException.class)
+    public ResponseEntity<Map<String, Object>> missingCustomer(CustomerNotFoundException ex, HttpServletRequest request) {
+        return error(HttpStatus.NOT_FOUND, ex.getMessage(), request);
     }
 
     @ExceptionHandler(OperationalDecisionException.class)

@@ -4,6 +4,8 @@ import com.returna.oraclepossim.model.transaction.RetailTransaction;
 import com.returna.oraclepossim.model.transaction.TransactionStatus;
 import com.returna.oraclepossim.model.transaction.TransactionType;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -35,6 +37,8 @@ public interface RetailTransactionRepository extends JpaRepository<RetailTransac
     List<RetailTransaction> findByEmployeeIdIn(Collection<Long> employeeIds);
 
     List<RetailTransaction> findByCustomerIdAndType(Long customerId, TransactionType type);
+
+    Page<RetailTransaction> findByCustomerId(Long customerId, Pageable pageable);
 
     List<RetailTransaction> findByEmployeeIdAndType(Long employeeId, TransactionType type);
 

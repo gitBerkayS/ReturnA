@@ -4,6 +4,7 @@ import com.returna.oraclepossim.model.activity.ActivityEvent;
 import com.returna.oraclepossim.model.activity.ActivityEventType;
 import com.returna.oraclepossim.model.activity.ActivityOutcome;
 import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -19,6 +20,10 @@ public interface ActivityEventRepository extends JpaRepository<ActivityEvent, Lo
         JpaSpecificationExecutor<ActivityEvent> {
 
     boolean existsByDedupKey(String dedupKey);
+
+    List<ActivityEvent> findByCustomerIdOrderByOccurredAtDescIdDesc(Long customerId, Pageable pageable);
+
+    long countByCustomerId(Long customerId);
 
     List<ActivityEvent> findByCorrelationId(String correlationId);
 

@@ -204,4 +204,28 @@ Anonymous callers receive an empty `401`. Authenticated `400`, `403`, `404`, and
 
 Sale lookup requires an employee. The sale payload has receipt, store, register, lines, and the price paid. It does not include the customer, the employee, or the tender.
 
-Customer lookup is a separate read. Search, profile, purchases, transactions, and activity are in [Customers](customers.md). A purchase-history response does not authorize the refund. Opening the return still uses the sale id, and the refund engine still checks the remaining quantity.
+## Customer lookup
+
+Customer lookup is a separate read. It does not create a customer, attach one to a return, reserve quantity, or authorize a refund. Opening a return still uses the sale id, and the refund engine still checks the remaining quantity. Column tables are in [Customers](customers.md).
+
+Any authenticated employee may call these reads. A cashier and a manager receive the same fields. An anonymous caller receives an empty `401`. `POST /api/v1/customers` and `PATCH /api/v1/customers/{customerId}` stay empty `501` responses after authentication and CSRF. Fraud scores, manager notes, restriction state, and activity evidence are not in any of these bodies.
+
+| Method and path | What the client receives |
+| --- | --- |
+| `GET /api/v1/customers` | A page of `customerId`, `name`, `email`, and `phone`. |
+| `GET /api/v1/customers/{customerId}` | That same customer object. |
+| `GET /api/v1/customers/{customerId}/purchases` | Completed sale lines and the quantities below. |
+| `GET /api/v1/customers/{customerId}/transactions` | Sales and returns for that customer, including unfinished ones. |
+| `GET /api/v1/customers/{customerId}/activity` | Server activity and client events linked to that customer's sales or returns. |
+
+Search requires `query`. Trim it. A missing or blank query is `400` with message `query is required` and does not list every customer. A query longer than 255 characters is `400` with message `query is too long`. A match is a case-insensitive substring of `name` or `email`, a case-sensitive substring of `phone`, or an exact id when the whole query is a positive integer. `%` and `_` are literal. Nobody matching is `200` and an empty page. The query is not stored in an activity row, a POS event, or an application log, and the response does not echo it.
+
+Search, purchases, transactions, and activity share one page. `page` defaults to `0`. `size` defaults to `20` and cannot exceed `50`. The body is `items`, `page`, `size`, and `total`. `total` is the matching count, not the length of `items`. A negative `page` is `400` with message `page must be zero or greater`. A `size` outside `1` to `50` is `400` with message `size must be between 1 and 50`.
+
+Purchases accept an optional `sku`. The match is exact and case-sensitive. A blank `sku` returns every completed line. Each line has `transactionId`, `receiptNumber`, `businessDate`, `occurredAt`, `storeId`, `registerId`, `saleStatus`, `lineId`, `sku`, `description`, `quantity`, `actualUnitPrice`, `returnedQuantity`, `reservedQuantity`, `pendingQuantity`, `refundableQuantity`, and `returns`. `returnedQuantity` is quantity on `COMPLETED` returns. `reservedQuantity` is quantity on returns whose exposure row is `RESERVED`. `pendingQuantity` is quantity on returns that are not completed, denied, or cancelled and are not `RESERVED`. `refundableQuantity` is `quantity - returnedQuantity - reservedQuantity`. Pending quantity is shown and is not subtracted. `DENIED` and `CANCELLED` lines are listed and are not subtracted. Reading this page does not reserve quantity.
+
+Transactions list `SALE` and `RETURN` rows for that customer. Each row has `transactionId`, `type`, `status`, `receiptNumber`, `storeId`, `registerId`, `businessDate`, `occurredAt`, `settledAt`, `originalTransactionId`, and `items`. A line has `lineId`, `sku`, `description`, `quantity`, `actualUnitPrice`, and `originalSaleLineId`. The employee, the tender, and a refund total are absent.
+
+Activity combines two sources, newest first. `source` `SERVER` with `authoritative` `true` is a row in `activity_events`. `source` `CLIENT` with `authoritative` `false` is a `pos_event` linked through a sale or return of this customer. A client `customerId` string in a payload is not a link, and the payload is not copied. Client `outcome`, `amount`, and `currency` are null. The other fields are `eventId`, `type`, `occurredAt`, `returnId`, and `saleId`. `total` counts every matching row. The route only pages the newest 200. A page that would pass that window is `400` with message `Activity results are limited to the most recent 200 events`.
+
+An unknown numeric id is `404` with message `Customer {customerId} was not found`. A path that is not a positive integer is `404` with message `Customer was not found`. That message does not copy the path. The body is `status`, `error`, `message`, and `path`. A restricted customer can still be read. A later return for that customer is still refused while enforcement is on.

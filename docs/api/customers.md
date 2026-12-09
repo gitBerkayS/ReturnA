@@ -66,13 +66,13 @@ The body is `status`, `error`, `message`, and `path`. The non-numeric path is no
 
 Completed sale lines for that customer. Access: employee. The read does not reserve quantity and does not authorize a refund. `refundableQuantity` is the quantity a new return would still be allowed to take. It uses the same completed-return and reserved-quantity calculation as adding a return item.
 
-An in-progress or ready-for-tender return that has no `RESERVED` exposure row is reported as `pendingQuantity`. It is not subtracted from `refundableQuantity`, because the refund engine does not subtract it either. `DENIED` and `CANCELLED` lines are listed and are not subtracted. A `RESERVED` line is subtracted.
+A return that is not `COMPLETED`, `DENIED`, or `CANCELLED`, and has no `RESERVED` exposure row, is reported as `pendingQuantity`. That includes `IN_PROGRESS`, `READY_FOR_TENDER`, `PENDING_AUTHORIZATION`, `PENDING_MANAGER`, and `APPROVED`. It is not subtracted from `refundableQuantity`, because the refund engine does not subtract it either. `DENIED` and `CANCELLED` lines are listed and are not subtracted. A `RESERVED` line is subtracted.
 
 Incomplete sales are omitted. A sale with no customer is omitted. Another customer's sales are omitted.
 
 | Query | Type | Required | Rule |
 | --- | --- | --- | --- |
-| `sku` | string | no | Exact product SKU. Blank means every completed line. |
+| `sku` | string | no | Exact, case-sensitive product SKU. Blank or omitted means every completed line. |
 | `page` | number | no | See [Page](#page). |
 | `size` | number | no | See [Page](#page). |
 
@@ -142,7 +142,7 @@ The payload does not include the employee, the tender, or a refund total. Readin
 
 Activity already stored for that customer. Access: employee. This route does not append a row.
 
-Two sources are combined, newest first. When the timestamps are equal, a server row comes before a client row.
+Two sources are combined, newest `occurredAt` first. When the timestamps are equal, a server row comes before a client row. The last tie-break is `eventId`.
 
 | `source` | `authoritative` | What it is |
 | --- | --- | --- |
@@ -161,8 +161,8 @@ Server rows do not include the evidence text. That text can hold a justification
 | `type` | string | Activity type, or the client event name. |
 | `occurredAt` | string | When the row says it happened. |
 | `outcome` | string | Server outcome. Null for a client row. |
-| `returnId` | number | Linked return, when it belongs to this customer. |
-| `saleId` | number | Linked sale, when it belongs to this customer. |
+| `returnId` | number | Linked return. On a client row, only when that return belongs to this customer. |
+| `saleId` | number | Linked sale. On a client row, the linked sale or the original sale of the linked return, and only when that sale belongs to this customer. |
 | `amount` | number | Server amount. Null for a client row. |
 | `currency` | string | Server currency. Null for a client row. |
 

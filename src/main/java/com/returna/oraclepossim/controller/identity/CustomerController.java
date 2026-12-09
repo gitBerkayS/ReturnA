@@ -1,5 +1,11 @@
 package com.returna.oraclepossim.controller.identity;
 
+import com.returna.oraclepossim.dto.identity.CustomerActivityResponse;
+import com.returna.oraclepossim.dto.identity.CustomerSummaryResponse;
+import com.returna.oraclepossim.dto.identity.CustomerTransactionResponse;
+import com.returna.oraclepossim.dto.identity.PageResponse;
+import com.returna.oraclepossim.dto.identity.PurchaseLineResponse;
+import com.returna.oraclepossim.service.identity.CustomerService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,14 +20,22 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/customers")
 public class CustomerController {
 
+    private final CustomerService customers;
+
+    public CustomerController(CustomerService customers) {
+        this.customers = customers;
+    }
+
     @GetMapping
-    public ResponseEntity<Void> search(@RequestParam(name = "query", required = false) String query) {
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    public PageResponse<CustomerSummaryResponse> search(@RequestParam(name = "query", required = false) String query,
+                                                        @RequestParam(name = "page", required = false) Integer page,
+                                                        @RequestParam(name = "size", required = false) Integer size) {
+        return customers.search(query, page, size);
     }
 
     @GetMapping("/{customerId}")
-    public ResponseEntity<Void> get(@PathVariable String customerId) {
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    public CustomerSummaryResponse get(@PathVariable String customerId) {
+        return customers.get(customerId);
     }
 
     @PostMapping
@@ -35,18 +49,24 @@ public class CustomerController {
     }
 
     @GetMapping("/{customerId}/activity")
-    public ResponseEntity<Void> activity(@PathVariable String customerId) {
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    public PageResponse<CustomerActivityResponse> activity(@PathVariable String customerId,
+                                                           @RequestParam(name = "page", required = false) Integer page,
+                                                           @RequestParam(name = "size", required = false) Integer size) {
+        return customers.activity(customerId, page, size);
     }
 
     @GetMapping("/{customerId}/transactions")
-    public ResponseEntity<Void> transactions(@PathVariable String customerId) {
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    public PageResponse<CustomerTransactionResponse> transactions(@PathVariable String customerId,
+                                                                  @RequestParam(name = "page", required = false) Integer page,
+                                                                  @RequestParam(name = "size", required = false) Integer size) {
+        return customers.transactions(customerId, page, size);
     }
 
     @GetMapping("/{customerId}/purchases")
-    public ResponseEntity<Void> purchases(@PathVariable String customerId,
-                                          @RequestParam(name = "sku", required = false) String sku) {
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+    public PageResponse<PurchaseLineResponse> purchases(@PathVariable String customerId,
+                                                        @RequestParam(name = "sku", required = false) String sku,
+                                                        @RequestParam(name = "page", required = false) Integer page,
+                                                        @RequestParam(name = "size", required = false) Integer size) {
+        return customers.purchases(customerId, sku, page, size);
     }
 }
